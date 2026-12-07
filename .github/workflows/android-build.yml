@@ -92,12 +92,52 @@ jobs:
             fi
           fi
 
-      - name: Build debug APK (assembleDebug)
+      - name: Verify or fetch Sherpa ONNX v2.0.3 Android AAR and model assets
         shell: bash
         run: |
           set -euo pipefail
-          echo 'Starting the debug build task: assembleDebug'
-          ${{ steps.wrapper.outputs.command }} --no-daemon --stacktrace assembleDebug
+          AAR_PATH="app/libs/sherpa-onnx-2.0.3.aar"
+          AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar"
+          EXPECTED_SHA256="4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50"
+
+          mkdir -p app/libs
+          if [[ -f "$AAR_PATH" ]]; then
+            ACTUAL_SHA256="$(sha256sum "$AAR_PATH" | awk '{print $1}')"
+            if [[ "$ACTUAL_SHA256" == "$EXPECTED_SHA256" ]] && unzip -tq "$AAR_PATH" >/dev/null; then
+              echo "Verified checked-out $AAR_PATH (SHA-256 matches official v2.0.3 release)."
+            else
+              echo "Checked-out $AAR_PATH failed integrity check; re-downloading official release..."
+              rm -f "$AAR_PATH"
+            fi
+          fi
+
+          if [[ ! -f "$AAR_PATH" ]]; then
+            echo "Downloading official sherpa-onnx-2.0.3.aar from k2-fsa/sherpa-onnx releases..."
+            curl -fL --retry 3 --retry-delay 5 -o "$AAR_PATH" "$AAR_URL"
+            ACTUAL_SHA256="$(sha256sum "$AAR_PATH" | awk '{print $1}')"
+            if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+              echo "ERROR: SHA-256 mismatch for $AAR_PATH (expected $EXPECTED_SHA256, got $ACTUAL_SHA256)" >&2
+              rm -f "$AAR_PATH"
+              exit 1
+            fi
+            unzip -tq "$AAR_PATH" >/dev/null
+            echo "Downloaded and verified official $AAR_PATH."
+          fi
+
+          for f in bpe.model decoder-epoch-12-avg-2-chunk-16-left-64.onnx encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx keywords_commands.txt keywords_wake.txt tokens.txt; do
+            if [[ ! -s "app/src/main/assets/sherpa-onnx-kws/$f" ]]; then
+              echo "ERROR: Missing offline KWS model asset: app/src/main/assets/sherpa-onnx-kws/$f" >&2
+              exit 1
+            fi
+          done
+          echo "All offline Hey Jarvis KWS model assets verified."
+
+      - name: Run unit tests and build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'Running :app:testDebugUnitTest and :app:assembleDebug'
+          ${{ steps.wrapper.outputs.command }} --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
