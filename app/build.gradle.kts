@@ -95,7 +95,12 @@ dependencies {
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  implementation(files("libs/sherpa-onnx-2.0.3.aar"))
+  val localSherpaAar = layout.projectDirectory.file("libs/sherpa-onnx-2.0.3.aar").asFile
+  if (localSherpaAar.isFile && localSherpaAar.length() > 0L) {
+    implementation(files(localSherpaAar))
+  } else {
+    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx:2.0.3@aar")
+  }
   // implementation(libs.androidx.camera.camera2)
   // implementation(libs.androidx.camera.core)
   // implementation(libs.androidx.camera.lifecycle)
