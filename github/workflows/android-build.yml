@@ -1,0 +1,113 @@
+name: Android debug build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Assemble debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Check Gradle Wrapper
+        id: wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f gradlew && -s gradle/wrapper/gradle-wrapper.jar && -f gradle/wrapper/gradle-wrapper.properties ]] \
+            && grep -q '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties \
+            && unzip -tq gradle/wrapper/gradle-wrapper.jar >/dev/null; then
+            chmod +x gradlew
+            echo 'command=./gradlew' >> "$GITHUB_OUTPUT"
+            echo 'A complete Gradle Wrapper was found; the build will use it.'
+          else
+            echo 'A complete Gradle Wrapper was not found. Gradle 9.3.1 will be installed for this run.'
+            echo 'command=gradle' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Gradle 9.3.1 (Wrapper unavailable)
+        if: steps.wrapper.outputs.command == 'gradle'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Print build information
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Event: $GITHUB_EVENT_NAME"
+          echo "Ref: $GITHUB_REF"
+          echo "Commit: $GITHUB_SHA"
+          echo "Java: $(java -version 2>&1 | head -n 1)"
+          echo "Gradle command: ${{ steps.wrapper.outputs.command }}"
+          ${{ steps.wrapper.outputs.command }} --version
+
+      - name: Create temporary debug keystore if required
+        id: debug-keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -e debug.keystore ]]; then
+            echo 'Root debug.keystore already exists; leaving it untouched.'
+            echo 'generated=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Root debug.keystore is missing; generating a temporary debug-only keystore.'
+            if keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname 'CN=Android Debug,O=Android,C=US' \
+              >/dev/null 2>&1; then
+              echo 'generated=true' >> "$GITHUB_OUTPUT"
+              echo 'Temporary debug.keystore generated.'
+            else
+              echo 'ERROR: keytool could not generate the temporary debug.keystore.' >&2
+              exit 1
+            fi
+          fi
+
+      - name: Build debug APK (assembleDebug)
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'Starting the debug build task: assembleDebug'
+          ${{ steps.wrapper.outputs.command }} --no-daemon --stacktrace assembleDebug
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-player-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary debug keystore
+        if: always() && steps.debug-keystore.outputs.generated == 'true'
+        shell: bash
+        run: rm -f -- debug.keystore
