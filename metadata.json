@@ -1,0 +1,9 @@
+{
+  "name": "Aura Player",
+  "description": "All-in-one local video player with gesture controls, persistent background music player with equalizer, folders, camera recorder, and P2P file transfer.",
+  "requestFramePermissions": [
+    "camera",
+    "bluetooth"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
