@@ -4,315 +4,584 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.example.data.local.AuraDatabase
 import com.example.data.model.MediaItem
+import com.example.data.model.NoteItem
 import com.example.data.model.VaultItem
+import com.example.util.MediaPermissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+data class MediaScanStatus(
+    val isScanning: Boolean = false,
+    val hasCompletedInitialScan: Boolean = false,
+    val lastError: String? = null,
+    val lastScannedAudioCount: Int = 0,
+    val lastScannedVideoCount: Int = 0
+)
 
 class AuraRepository(private val context: Context) {
     private val database = AuraDatabase.getDatabase(context)
     private val mediaDao = database.mediaDao()
     private val vaultDao = database.vaultDao()
+    private val noteDao = database.noteDao()
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scanMutex = Mutex()
 
     val allMedia: Flow<List<MediaItem>> = mediaDao.getAllMedia()
     val audioTracks: Flow<List<MediaItem>> = mediaDao.getMediaByType("audio")
+    val favoriteAudioTracks: Flow<List<MediaItem>> = mediaDao.getFavoriteAudio()
     val videos: Flow<List<MediaItem>> = mediaDao.getMediaByType("video")
     val allVaultItems: Flow<List<VaultItem>> = vaultDao.getAllVaultItems()
+    val allNotes: Flow<List<NoteItem>> = noteDao.getAllNotes()
+
+    private val _scanStatus = MutableStateFlow(MediaScanStatus())
+    val scanStatus: StateFlow<MediaScanStatus> = _scanStatus.asStateFlow()
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
     init {
-        CoroutineScope(Dispatchers.IO).launch {
-            seedInitialDataIfNeeded()
-            scanDeviceMedia()
-        }
-    }
-
-    private suspend fun seedInitialDataIfNeeded() {
-        val existingMedia = allMedia.first()
-        if (existingMedia.isEmpty()) {
-            val now = System.currentTimeMillis()
-            val initialTracks = listOf(
-                MediaItem(
-                    id = "sample-track-1",
-                    name = "BAILA LENTO",
-                    type = "audio",
-                    size = 5_240_000L,
-                    duration = 195L,
-                    uri = "asset:///samples/baila_lento.mp3",
-                    folder = "YMusic",
-                    format = "MP3",
-                    artist = "The Vibe Guide",
-                    album = "YMusic Hits",
-                    bitrate = "320kbps",
-                    addedAt = now - 1000 * 3600 * 4,
-                    isFavorite = true
-                ),
-                MediaItem(
-                    id = "sample-track-2",
-                    name = "Tu Chaand Sa (Aura Reprise)",
-                    type = "audio",
-                    size = 4_800_000L,
-                    duration = 210L,
-                    uri = "asset:///samples/tu_chaand_sa.mp3",
-                    folder = "Download",
-                    format = "M4A",
-                    artist = "The Ram-Krishna",
-                    album = "HAWA BA",
-                    bitrate = "320kbps",
-                    addedAt = now - 1000 * 3600 * 3,
-                    isFavorite = true
-                ),
-                MediaItem(
-                    id = "sample-track-3",
-                    name = "Bhaiya Ji Ismile #shorts",
-                    type = "audio",
-                    size = 2_150_000L,
-                    duration = 58L,
-                    uri = "asset:///samples/bhaiya_ji.mp3",
-                    folder = "YMusic",
-                    format = "MP3",
-                    artist = "Angry Prash Shots",
-                    album = "Shorts Audio",
-                    bitrate = "256kbps",
-                    addedAt = now - 1000 * 3600 * 2,
-                    isFavorite = false
-                ),
-                MediaItem(
-                    id = "sample-track-4",
-                    name = "Midnight Lo-Fi Cyber Beats",
-                    type = "audio",
-                    size = 3_900_000L,
-                    duration = 145L,
-                    uri = "asset:///samples/lofi_beats.mp3",
-                    folder = "Download",
-                    format = "MP3",
-                    artist = "Aura Studio",
-                    album = "Night Drive",
-                    bitrate = "320kbps",
-                    addedAt = now - 1000 * 3600,
-                    isFavorite = true
-                ),
-                MediaItem(
-                    id = "sample-video-1",
-                    name = "Demo 4K Motion Reel (Sample)",
-                    type = "video",
-                    size = 18_400_000L,
-                    duration = 45L,
-                    uri = "asset:///samples/demo_reel.mp4",
-                    folder = "Movies",
-                    format = "MP4",
-                    artist = "Aura Cinema",
-                    album = "Motion 4K",
-                    bitrate = "1080p 60FPS",
-                    addedAt = now - 1000 * 3600 * 5,
-                    isFavorite = false
-                )
-            )
-            mediaDao.insertAll(initialTracks)
-
-            val welcomeText = VaultItem(
-                id = "vault-welcome-1",
-                itemNumber = 1,
-                title = "Welcome to Aura Vault",
-                type = "text",
-                content = "This private vault keeps your locked videos, secret notes, and photos secure with SHA-256 encrypted PIN protection. You can set password/PIN on individual items or lock videos directly from the Video Player.",
-                createdAt = now,
-                isPinned = true,
-                isLocked = false,
-                notes = "Getting Started"
-            )
-            vaultDao.insert(welcomeText)
+        repoScope.launch {
+            try {
+                // Ensure no legacy sample tracks or legacy camera recordings remain in Room.
+                mediaDao.deleteSampleAndLegacyCameraMedia()
+            } catch (e: Exception) {
+                Log.w("AuraRepository", "Cleanup warning: ${e.message}")
+            }
+            if (MediaPermissions.hasAudioPermission(context) || MediaPermissions.hasVideoPermission(context)) {
+                scanDeviceMedia()
+            }
         }
     }
 
     /**
-     * Genuine Android MediaStore scanner:
-     * Scans real songs and videos on the device, including recorded camera files.
+     * Genuine Android MediaStore scanner for Audio and Video files.
+     * Deduplicates entries, extracts clean human-readable names, preserves user Favorites,
+     * and skips videos currently locked in Private Vault.
      */
     suspend fun scanDeviceMedia(): Int = withContext(Dispatchers.IO) {
-        _isScanning.value = true
-        val discoveredMedia = mutableListOf<MediaItem>()
-
-        try {
-            // 1. Scan Real Audio Tracks from MediaStore
-            val audioUri: Uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            val audioProjection = arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST,
-                MediaStore.Audio.Media.ALBUM,
-                MediaStore.Audio.Media.DURATION,
-                MediaStore.Audio.Media.SIZE,
-                MediaStore.Audio.Media.DATA,
-                MediaStore.Audio.Media.DATE_ADDED
-            )
-
-            context.contentResolver.query(
-                audioUri,
-                audioProjection,
-                "${MediaStore.Audio.Media.IS_MUSIC} != 0",
-                null,
-                "${MediaStore.Audio.Media.DATE_ADDED} DESC"
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
-                val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
-
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val title = cursor.getString(titleCol) ?: "Unknown Track"
-                    val artist = cursor.getString(artistCol) ?: "Unknown Artist"
-                    val album = cursor.getString(albumCol) ?: "Unknown Album"
-                    val durationMs = cursor.getLong(durCol)
-                    val sizeBytes = cursor.getLong(sizeCol)
-                    val filePath = if (dataCol != -1) cursor.getString(dataCol) else null
-                    val dateAdded = if (dateAddedCol != -1) cursor.getLong(dateAddedCol) else System.currentTimeMillis() / 1000
-
-                    val contentUri = ContentUris.withAppendedId(audioUri, id).toString()
-                    val folderName = filePath?.let {
-                        val parent = File(it).parentFile?.name
-                        if (!parent.isNullOrEmpty()) parent else "Music"
-                    } ?: "Music"
-
-                    val extension = filePath?.substringAfterLast('.', "mp3")?.uppercase() ?: "MP3"
-
-                    discoveredMedia.add(
-                        MediaItem(
-                            id = "device-audio-$id",
-                            name = title,
-                            type = "audio",
-                            size = sizeBytes,
-                            duration = (durationMs / 1000L).coerceAtLeast(1L),
-                            uri = contentUri,
-                            folder = folderName,
-                            format = extension,
-                            artist = if (artist.contains("unknown", ignoreCase = true)) "Local Artist" else artist,
-                            album = if (album.contains("unknown", ignoreCase = true)) "Local Album" else album,
-                            bitrate = "320kbps",
-                            addedAt = dateAdded * 1000L,
-                            isFavorite = false
-                        )
-                    )
-                }
-            }
-
-            // 2. Scan Real Videos from MediaStore
-            val videoUri: Uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            val videoProjection = arrayOf(
-                MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.TITLE,
-                MediaStore.Video.Media.DISPLAY_NAME,
-                MediaStore.Video.Media.DURATION,
-                MediaStore.Video.Media.SIZE,
-                MediaStore.Video.Media.DATA,
-                MediaStore.Video.Media.DATE_ADDED
-            )
-
-            context.contentResolver.query(
-                videoUri,
-                videoProjection,
-                null,
-                null,
-                "${MediaStore.Video.Media.DATE_ADDED} DESC"
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-                val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
-                val dateAddedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
-
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val title = cursor.getString(nameCol) ?: cursor.getString(titleCol) ?: "Video_$id"
-                    val durationMs = cursor.getLong(durCol)
-                    val sizeBytes = cursor.getLong(sizeCol)
-                    val filePath = if (dataCol != -1) cursor.getString(dataCol) else null
-                    val dateAdded = if (dateAddedCol != -1) cursor.getLong(dateAddedCol) else System.currentTimeMillis() / 1000
-
-                    val contentUri = ContentUris.withAppendedId(videoUri, id).toString()
-                    val folderName = filePath?.let {
-                        val parent = File(it).parentFile?.name
-                        if (!parent.isNullOrEmpty()) parent else "Movies"
-                    } ?: "Movies"
-
-                    val extension = title.substringAfterLast('.', "mp4").uppercase()
-
-                    discoveredMedia.add(
-                        MediaItem(
-                            id = "device-video-$id",
-                            name = title,
-                            type = "video",
-                            size = sizeBytes,
-                            duration = (durationMs / 1000L).coerceAtLeast(1L),
-                            uri = contentUri,
-                            folder = folderName,
-                            format = extension,
-                            artist = "Local Video",
-                            album = folderName,
-                            bitrate = "1080p HD",
-                            addedAt = dateAdded * 1000L,
-                            isFavorite = false
-                        )
-                    )
-                }
-            }
-
-            // 3. Scan Recorded Camera Videos in app external storage directory
-            val moviesDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-            moviesDir.listFiles()?.forEach { file ->
-                if (file.isFile && file.name.endsWith(".mp4", ignoreCase = true)) {
-                    val id = "recorded-${file.name.hashCode()}"
-                    discoveredMedia.add(
-                        MediaItem(
-                            id = id,
-                            name = file.name,
-                            type = "video",
-                            size = file.length(),
-                            duration = 30L,
-                            uri = file.absolutePath,
-                            folder = "Camera Recordings",
-                            format = "MP4",
-                            artist = "Camera Studio",
-                            album = "Recordings",
-                            bitrate = "1080p HD",
-                            addedAt = file.lastModified(),
-                            isFavorite = false
-                        )
-                    )
-                }
-            }
-
-            if (discoveredMedia.isNotEmpty()) {
-                mediaDao.insertAll(discoveredMedia)
-            }
-        } catch (e: Exception) {
-            Log.e("AuraRepository", "Media scan error: ${e.message}", e)
-        } finally {
-            _isScanning.value = false
+        if (scanMutex.isLocked) {
+            return@withContext _scanStatus.value.lastScannedAudioCount + _scanStatus.value.lastScannedVideoCount
         }
-        discoveredMedia.size
+        scanMutex.withLock {
+            _isScanning.value = true
+            _scanStatus.value = _scanStatus.value.copy(isScanning = true, lastError = null)
+
+            var audioCount = 0
+            var videoCount = 0
+            var errorMessage: String? = null
+
+            try {
+                mediaDao.deleteSampleAndLegacyCameraMedia()
+
+                val existingMedia = mediaDao.getAllMediaSnapshot()
+                val existingById = existingMedia.associateBy { it.id }
+                val existingByUri = existingMedia.associateBy { it.uri }
+
+                val lockedVaultItems = vaultDao.getAllVaultItemsSnapshot()
+                val lockedMediaIds = lockedVaultItems.mapNotNull { it.originalMediaId }.toSet()
+                val lockedUris = lockedVaultItems.mapNotNull { it.uri }.toSet()
+
+                val hasAudioPerm = MediaPermissions.hasAudioPermission(context)
+                val hasVideoPerm = MediaPermissions.hasVideoPermission(context)
+
+                val discoveredAudio = LinkedHashMap<String, MediaItem>()
+                val discoveredVideo = LinkedHashMap<String, MediaItem>()
+
+                if (hasAudioPerm) {
+                    scanAudioFromMediaStore(
+                        existingById = existingById,
+                        existingByUri = existingByUri,
+                        outMap = discoveredAudio
+                    )
+                    audioCount = discoveredAudio.size
+                }
+
+                if (hasVideoPerm) {
+                    scanVideosFromMediaStore(
+                        existingById = existingById,
+                        existingByUri = existingByUri,
+                        lockedMediaIds = lockedMediaIds,
+                        lockedUris = lockedUris,
+                        outMap = discoveredVideo
+                    )
+                    videoCount = discoveredVideo.size
+                }
+
+                val merged = buildList {
+                    addAll(discoveredAudio.values)
+                    addAll(discoveredVideo.values)
+                }
+
+                if (merged.isNotEmpty()) {
+                    mediaDao.insertAll(merged)
+                }
+
+                // Remove stale device entries that were deleted from storage on the phone
+                val staleIds = mutableListOf<String>()
+                if (hasAudioPerm) {
+                    val liveAudioIds = discoveredAudio.values.map { it.id }.toSet()
+                    existingMedia
+                        .filter { it.type == "audio" && it.id.startsWith("device-audio-") && it.id !in liveAudioIds }
+                        .forEach { staleIds.add(it.id) }
+                }
+                if (hasVideoPerm) {
+                    val liveVideoIds = discoveredVideo.values.map { it.id }.toSet()
+                    existingMedia
+                        .filter { it.type == "video" && it.id.startsWith("device-video-") && it.id !in liveVideoIds }
+                        .forEach { staleIds.add(it.id) }
+                }
+                if (staleIds.isNotEmpty()) {
+                    staleIds.chunked(500).forEach { chunk ->
+                        mediaDao.deleteByIds(chunk)
+                    }
+                }
+            } catch (se: SecurityException) {
+                Log.w("AuraRepository", "Media scan security exception: ${se.message}")
+                errorMessage = "Storage permission is required to scan device media."
+            } catch (e: Exception) {
+                Log.e("AuraRepository", "Media scan error: ${e.message}", e)
+                errorMessage = "Could not complete media scan. Pull or tap refresh to retry."
+            } finally {
+                _isScanning.value = false
+                _scanStatus.value = MediaScanStatus(
+                    isScanning = false,
+                    hasCompletedInitialScan = true,
+                    lastError = errorMessage,
+                    lastScannedAudioCount = audioCount,
+                    lastScannedVideoCount = videoCount
+                )
+            }
+            audioCount + videoCount
+        }
+    }
+
+    private fun scanAudioFromMediaStore(
+        existingById: Map<String, MediaItem>,
+        existingByUri: Map<String, MediaItem>,
+        outMap: LinkedHashMap<String, MediaItem>
+    ) {
+        val audioUri: Uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projectionList = mutableListOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DATE_ADDED
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projectionList.add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+            projectionList.add(MediaStore.Audio.Media.RELATIVE_PATH)
+        } else {
+            @Suppress("DEPRECATION")
+            projectionList.add(MediaStore.Audio.Media.DATA)
+        }
+
+        val selectionParts = mutableListOf(
+            "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR (${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND ${MediaStore.Audio.Media.IS_ALARM} = 0 AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0))",
+            "${MediaStore.Audio.Media.SIZE} > 0"
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            selectionParts.add("${MediaStore.MediaColumns.IS_PENDING} = 0")
+            selectionParts.add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
+        }
+
+        context.contentResolver.query(
+            audioUri,
+            projectionList.toTypedArray(),
+            selectionParts.joinToString(" AND "),
+            null,
+            "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+            val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+            val displayCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+            val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+            val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+            val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+            val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+            val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+            } else -1
+            val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+            } else -1
+            @Suppress("DEPRECATION")
+            val dataCol = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+            } else -1
+
+            while (cursor.moveToNext()) {
+                if (idCol == -1) continue
+                val id = cursor.getLong(idCol)
+                val contentUri = ContentUris.withAppendedId(audioUri, id).toString()
+                if (outMap.containsKey(contentUri)) continue
+
+                val rawTitle = if (titleCol != -1) cursor.getString(titleCol) else null
+                val rawDisplayName = if (displayCol != -1) cursor.getString(displayCol) else null
+                val rawArtist = if (artistCol != -1) cursor.getString(artistCol) else null
+                val rawAlbum = if (albumCol != -1) cursor.getString(albumCol) else null
+                val durationMs = if (durCol != -1) cursor.getLong(durCol) else 0L
+                val sizeBytes = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
+                val mimeType = if (mimeCol != -1) cursor.getString(mimeCol) else null
+                val dateAddedSec = if (dateAddedCol != -1) cursor.getLong(dateAddedCol) else (System.currentTimeMillis() / 1000L)
+                val addedMs = if (dateAddedSec > 0L) dateAddedSec * 1000L else System.currentTimeMillis()
+
+                val folderName = extractFolderName(
+                    bucket = if (bucketCol != -1) cursor.getString(bucketCol) else null,
+                    relativePath = if (relPathCol != -1) cursor.getString(relPathCol) else null,
+                    legacyPath = if (dataCol != -1) cursor.getString(dataCol) else null,
+                    fallback = "Music"
+                )
+
+                val cleanArtist = cleanMetadataField(rawArtist, "Unknown Artist")
+                val cleanAlbum = cleanMetadataField(rawAlbum, "Unknown Album")
+                val cleanTitle = resolveCleanAudioTitle(
+                    metaTitle = rawTitle,
+                    displayName = rawDisplayName,
+                    artist = cleanArtist,
+                    addedAtMs = addedMs
+                )
+                val format = resolveFormat(rawDisplayName, mimeType, "MP3")
+
+                val itemId = "device-audio-$id"
+                val previous = existingById[itemId] ?: existingByUri[contentUri]
+
+                outMap[contentUri] = MediaItem(
+                    id = itemId,
+                    name = cleanTitle,
+                    type = "audio",
+                    size = sizeBytes,
+                    duration = (durationMs / 1000L).coerceAtLeast(0L),
+                    uri = contentUri,
+                    folder = folderName,
+                    format = format,
+                    artist = cleanArtist,
+                    album = cleanAlbum,
+                    bitrate = null,
+                    addedAt = addedMs,
+                    isFavorite = previous?.isFavorite ?: false,
+                    lastPlayedPosition = previous?.lastPlayedPosition ?: 0L
+                )
+            }
+        }
+    }
+
+    private fun scanVideosFromMediaStore(
+        existingById: Map<String, MediaItem>,
+        existingByUri: Map<String, MediaItem>,
+        lockedMediaIds: Set<String>,
+        lockedUris: Set<String>,
+        outMap: LinkedHashMap<String, MediaItem>
+    ) {
+        val videoUri: Uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val projectionList = mutableListOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.TITLE,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projectionList.add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            projectionList.add(MediaStore.Video.Media.RELATIVE_PATH)
+        } else {
+            @Suppress("DEPRECATION")
+            projectionList.add(MediaStore.Video.Media.DATA)
+        }
+
+        val selectionParts = mutableListOf("${MediaStore.Video.Media.SIZE} > 0")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            selectionParts.add("${MediaStore.MediaColumns.IS_PENDING} = 0")
+            selectionParts.add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
+        }
+
+        context.contentResolver.query(
+            videoUri,
+            projectionList.toTypedArray(),
+            selectionParts.joinToString(" AND "),
+            null,
+            "${MediaStore.Video.Media.DATE_ADDED} DESC"
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+            val titleCol = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
+            val displayCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+            val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+            val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+            val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+            val dateAddedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+            val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+            val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+            val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            } else -1
+            val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+            } else -1
+            @Suppress("DEPRECATION")
+            val dataCol = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+            } else -1
+
+            while (cursor.moveToNext()) {
+                if (idCol == -1) continue
+                val id = cursor.getLong(idCol)
+                val itemId = "device-video-$id"
+                val contentUri = ContentUris.withAppendedId(videoUri, id).toString()
+
+                if (itemId in lockedMediaIds || contentUri in lockedUris) continue
+                if (outMap.containsKey(contentUri)) continue
+
+                val rawTitle = if (titleCol != -1) cursor.getString(titleCol) else null
+                val rawDisplayName = if (displayCol != -1) cursor.getString(displayCol) else null
+                val durationMs = if (durCol != -1) cursor.getLong(durCol) else 0L
+                val sizeBytes = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
+                val mimeType = if (mimeCol != -1) cursor.getString(mimeCol) else null
+                val dateAddedSec = if (dateAddedCol != -1) cursor.getLong(dateAddedCol) else (System.currentTimeMillis() / 1000L)
+                val addedMs = if (dateAddedSec > 0L) dateAddedSec * 1000L else System.currentTimeMillis()
+                val width = if (widthCol != -1) cursor.getInt(widthCol) else 0
+                val height = if (heightCol != -1) cursor.getInt(heightCol) else 0
+
+                val folderName = extractFolderName(
+                    bucket = if (bucketCol != -1) cursor.getString(bucketCol) else null,
+                    relativePath = if (relPathCol != -1) cursor.getString(relPathCol) else null,
+                    legacyPath = if (dataCol != -1) cursor.getString(dataCol) else null,
+                    fallback = "Movies"
+                )
+
+                val cleanTitle = resolveCleanVideoTitle(
+                    metaTitle = rawTitle,
+                    displayName = rawDisplayName,
+                    folderName = folderName,
+                    addedAtMs = addedMs
+                )
+                val format = resolveFormat(rawDisplayName, mimeType, "MP4")
+                val resolutionLabel = when {
+                    maxOf(width, height) >= 3840 -> "4K UHD"
+                    maxOf(width, height) >= 1920 -> "1080p HD"
+                    maxOf(width, height) >= 1280 -> "720p HD"
+                    width > 0 && height > 0 -> "${minOf(width, height)}p"
+                    else -> null
+                }
+
+                val previous = existingById[itemId] ?: existingByUri[contentUri]
+
+                outMap[contentUri] = MediaItem(
+                    id = itemId,
+                    name = cleanTitle,
+                    type = "video",
+                    size = sizeBytes,
+                    duration = (durationMs / 1000L).coerceAtLeast(0L),
+                    uri = contentUri,
+                    folder = folderName,
+                    format = format,
+                    artist = folderName,
+                    album = folderName,
+                    bitrate = resolutionLabel,
+                    addedAt = addedMs,
+                    isFavorite = previous?.isFavorite ?: false,
+                    lastPlayedPosition = previous?.lastPlayedPosition ?: 0L
+                )
+            }
+        }
+    }
+
+    private fun extractFolderName(
+        bucket: String?,
+        relativePath: String?,
+        legacyPath: String?,
+        fallback: String
+    ): String {
+        if (!bucket.isNullOrBlank()) return bucket.trim()
+        if (!relativePath.isNullOrBlank()) {
+            val trimmed = relativePath.trim().trimEnd('/')
+            val lastSeg = trimmed.substringAfterLast('/')
+            if (lastSeg.isNotBlank()) return lastSeg
+        }
+        if (!legacyPath.isNullOrBlank()) {
+            val parent = File(legacyPath).parentFile?.name
+            if (!parent.isNullOrBlank()) return parent
+        }
+        return fallback
+    }
+
+    private fun cleanMetadataField(raw: String?, fallback: String): String {
+        val cleaned = raw?.trim().orEmpty()
+        return if (
+            cleaned.isEmpty() ||
+            cleaned.equals("<unknown>", ignoreCase = true) ||
+            cleaned.equals("unknown", ignoreCase = true) ||
+            cleaned.equals("null", ignoreCase = true)
+        ) {
+            fallback
+        } else {
+            cleaned
+        }
+    }
+
+    private fun stripMediaExtension(name: String): String {
+        val trimmed = name.trim()
+        val lastDot = trimmed.lastIndexOf('.')
+        if (lastDot <= 0) return trimmed
+        val ext = trimmed.substring(lastDot + 1).lowercase(Locale.ROOT)
+        return if (ext in KNOWN_MEDIA_EXTENSIONS) {
+            trimmed.substring(0, lastDot).trim()
+        } else {
+            trimmed
+        }
+    }
+
+    private fun isTechnicalTimestampName(value: String): Boolean {
+        val v = value.trim()
+        if (v.isEmpty()) return true
+        return RAW_EPOCH_REGEX.matches(v) ||
+            RAW_CAMERA_DATE_REGEX.matches(v) ||
+            RAW_DIGITS_ONLY_REGEX.matches(v)
+    }
+
+    private fun humanizeFilename(rawName: String): String {
+        val stripped = stripMediaExtension(rawName)
+        val spaced = if (!stripped.contains(' ') && stripped.contains('_')) {
+            stripped.replace('_', ' ')
+        } else {
+            stripped
+        }
+        return spaced.replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun formatCameraDateTitle(prefix: String, raw: String, addedAtMs: Long): String {
+        val match = RAW_CAMERA_DATE_EXTRACT.find(raw)
+        if (match != null) {
+            val datePart = match.groupValues[1] // YYYYMMDD
+            val timePart = match.groupValues[2] // HHMMSS
+            if (datePart.length == 8 && timePart.length >= 4) {
+                val yyyy = datePart.substring(0, 4)
+                val mm = datePart.substring(4, 6)
+                val dd = datePart.substring(6, 8)
+                val hh = timePart.substring(0, 2)
+                val min = timePart.substring(2, 4)
+                return "$prefix $yyyy-$mm-$dd $hh:$min"
+            }
+        }
+        val formattedDate = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(addedAtMs))
+        return "$prefix • $formattedDate"
+    }
+
+    private fun resolveCleanAudioTitle(
+        metaTitle: String?,
+        displayName: String?,
+        artist: String,
+        addedAtMs: Long
+    ): String {
+        val cleanedMeta = metaTitle?.let { stripMediaExtension(it) }?.takeIf {
+            it.isNotBlank() &&
+                !it.equals("<unknown>", ignoreCase = true) &&
+                !it.equals("unknown", ignoreCase = true)
+        }
+        val cleanedDisplay = displayName?.let { humanizeFilename(it) }?.takeIf { it.isNotBlank() }
+
+        if (cleanedMeta != null && !isTechnicalTimestampName(cleanedMeta)) {
+            return cleanedMeta
+        }
+        if (cleanedDisplay != null && !isTechnicalTimestampName(cleanedDisplay)) {
+            return cleanedDisplay
+        }
+        if (cleanedMeta != null && RAW_CAMERA_DATE_EXTRACT.containsMatchIn(cleanedMeta)) {
+            return formatCameraDateTitle("Audio", cleanedMeta, addedAtMs)
+        }
+        if (cleanedDisplay != null && RAW_CAMERA_DATE_EXTRACT.containsMatchIn(cleanedDisplay)) {
+            return formatCameraDateTitle("Audio", cleanedDisplay, addedAtMs)
+        }
+        if (artist != "Unknown Artist") {
+            val formattedDate = SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(addedAtMs))
+            return "$artist • $formattedDate"
+        }
+        val formattedDate = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(addedAtMs))
+        return "Audio Track • $formattedDate"
+    }
+
+    private fun resolveCleanVideoTitle(
+        metaTitle: String?,
+        displayName: String?,
+        folderName: String,
+        addedAtMs: Long
+    ): String {
+        val cleanedMeta = metaTitle?.let { stripMediaExtension(it) }?.takeIf {
+            it.isNotBlank() &&
+                !it.equals("<unknown>", ignoreCase = true) &&
+                !it.equals("unknown", ignoreCase = true)
+        }
+        val cleanedDisplay = displayName?.let { humanizeFilename(it) }?.takeIf { it.isNotBlank() }
+
+        if (cleanedMeta != null && !isTechnicalTimestampName(cleanedMeta)) {
+            return humanizeFilename(cleanedMeta)
+        }
+        if (cleanedDisplay != null && !isTechnicalTimestampName(cleanedDisplay)) {
+            return cleanedDisplay
+        }
+        val candidate = cleanedDisplay ?: cleanedMeta
+        if (candidate != null && RAW_CAMERA_DATE_EXTRACT.containsMatchIn(candidate)) {
+            return formatCameraDateTitle(
+                prefix = if (folderName.isNotBlank() && folderName != "Movies") folderName else "Video",
+                raw = candidate,
+                addedAtMs = addedAtMs
+            )
+        }
+        val formattedDate = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(addedAtMs))
+        return if (folderName.isNotBlank()) "$folderName Video • $formattedDate" else "Video • $formattedDate"
+    }
+
+    private fun resolveFormat(displayName: String?, mimeType: String?, fallback: String): String {
+        val fromExt = displayName?.substringAfterLast('.', "")?.uppercase(Locale.ROOT)
+        if (!fromExt.isNullOrBlank() && fromExt.length in 2..5 && fromExt != displayName.uppercase(Locale.ROOT)) {
+            return fromExt
+        }
+        val fromMime = mimeType?.substringAfterLast('/')?.uppercase(Locale.ROOT)
+        return when (fromMime) {
+            "MPEG" -> "MP3"
+            "MP4", "M4A" -> fromMime
+            "X-MATROSKA" -> "MKV"
+            "QUICKTIME" -> "MOV"
+            "X-WAV", "WAV" -> "WAV"
+            "FLAC" -> "FLAC"
+            "OGG" -> "OGG"
+            "WEBM" -> "WEBM"
+            "3GPP" -> "3GP"
+            else -> fallback
+        }
+    }
+
+    suspend fun toggleFavorite(mediaId: String, isFavorite: Boolean) {
+        mediaDao.updateFavorite(mediaId, isFavorite)
     }
 
     suspend fun insertMedia(item: MediaItem) {
@@ -327,36 +596,41 @@ class AuraRepository(private val context: Context) {
         mediaDao.update(item)
     }
 
-    suspend fun saveRecordedVideo(
-        file: File,
-        durationSeconds: Long,
-        facingLabel: String
-    ): MediaItem {
-        val all = allMedia.first()
-        val recCount = all.count { it.folder == "Camera Recordings" || it.id.startsWith("recorded-") }
-        val itemNum = "#REC-${101 + recCount}"
-        val title = "Recording_${itemNum}_${facingLabel.replace(" ", "")}"
+    // --- Notebook CRUD ---
+    suspend fun saveNote(existingId: String?, title: String, content: String, isPinned: Boolean = false): NoteItem {
         val now = System.currentTimeMillis()
-
-        val mediaItem = MediaItem(
-            id = "recorded-$now",
-            name = "$title.mp4",
-            type = "video",
-            size = if (file.exists()) file.length() else 1_500_000L,
-            duration = durationSeconds.coerceAtLeast(1L),
-            uri = file.absolutePath,
-            folder = "Camera Recordings",
-            format = "MP4",
-            artist = "Camera Studio ($facingLabel)",
-            album = "Recordings",
-            bitrate = "1080p HD",
-            addedAt = now
-        )
-        mediaDao.insert(mediaItem)
-        return mediaItem
+        val cleanTitle = title.trim().ifEmpty { "Untitled Note" }
+        val existing = existingId?.let { noteDao.getNoteById(it) }
+        val note = if (existing != null) {
+            existing.copy(
+                title = cleanTitle,
+                content = content,
+                updatedAt = now,
+                isPinned = isPinned
+            )
+        } else {
+            NoteItem(
+                id = "note-${UUID.randomUUID()}",
+                title = cleanTitle,
+                content = content,
+                createdAt = now,
+                updatedAt = now,
+                isPinned = isPinned
+            )
+        }
+        noteDao.insert(note)
+        return note
     }
 
-    // SHA-256 PIN Security Implementation
+    suspend fun deleteNote(id: String) {
+        noteDao.deleteById(id)
+    }
+
+    suspend fun toggleNotePin(note: NoteItem) {
+        noteDao.update(note.copy(isPinned = !note.isPinned))
+    }
+
+    // --- SHA-256 PIN Security Implementation ---
     fun hashPin(pin: String): String {
         if (pin.isEmpty()) return ""
         val md = MessageDigest.getInstance("SHA-256")
@@ -367,7 +641,7 @@ class AuraRepository(private val context: Context) {
     fun verifyPin(inputPin: String, storedHash: String?): Boolean {
         if (storedHash.isNullOrEmpty()) return true
         val inputHash = hashPin(inputPin)
-        return inputHash == storedHash || inputPin == storedHash // Supports smooth migration from legacy plaintext
+        return inputHash == storedHash || inputPin == storedHash
     }
 
     suspend fun lockVideoToVault(video: MediaItem, pin: String): VaultItem {
@@ -378,7 +652,7 @@ class AuraRepository(private val context: Context) {
         val vaultItem = VaultItem(
             id = "vault-locked-${System.currentTimeMillis()}",
             itemNumber = nextNumber,
-            title = video.name.substringBeforeLast('.'),
+            title = stripMediaExtension(video.name),
             type = "video",
             uri = video.uri,
             size = video.size,
@@ -399,15 +673,15 @@ class AuraRepository(private val context: Context) {
         val now = System.currentTimeMillis()
         val restoredMedia = MediaItem(
             id = vaultItem.originalMediaId ?: "restored-$now",
-            name = "${vaultItem.title}.mp4",
+            name = stripMediaExtension(vaultItem.title),
             type = "video",
             size = vaultItem.size,
-            duration = 30L,
+            duration = 0L,
             uri = vaultItem.uri ?: "",
             folder = vaultItem.originalFolder.ifEmpty { "Movies" },
             format = "MP4",
-            artist = "Restored from Vault",
-            album = "Local Videos",
+            artist = vaultItem.originalFolder.ifEmpty { "Movies" },
+            album = vaultItem.originalFolder.ifEmpty { "Movies" },
             addedAt = now
         )
         mediaDao.insert(restoredMedia)
@@ -435,5 +709,22 @@ class AuraRepository(private val context: Context) {
             item
         }
         vaultDao.update(secureItem)
+    }
+
+    companion object {
+        private val KNOWN_MEDIA_EXTENSIONS = setOf(
+            "mp3", "m4a", "wav", "flac", "aac", "ogg", "opus", "wma", "amr", "mid", "midi",
+            "mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v", "ts", "flv", "wmv", "mpeg", "mpg"
+        )
+        private val RAW_EPOCH_REGEX = Regex(
+            pattern = "^(audio|video|aud|vid|rec|recording|media|file|clip|track)[-_ ]?\\d{9,}([-_ ]?\\d+)?$",
+            option = RegexOption.IGNORE_CASE
+        )
+        private val RAW_CAMERA_DATE_REGEX = Regex(
+            pattern = "^(vid|pxl|img|mov|aud|rec|screen|screenrecording|inshot|whatsapp[-_ ]?video|whatsapp[-_ ]?audio)[-_ ]?\\d{8}[-_ ]?\\d{4,9}.*$",
+            option = RegexOption.IGNORE_CASE
+        )
+        private val RAW_CAMERA_DATE_EXTRACT = Regex("(\\d{8})[-_ ](\\d{4,6})")
+        private val RAW_DIGITS_ONLY_REGEX = Regex("^\\d{6,}$")
     }
 }

@@ -1,15 +1,17 @@
 package com.example.ui.music
 
-import android.content.Context
-import android.net.Uri
+import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,37 +27,41 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,609 +74,1036 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.MediaItem
 import com.example.data.repository.AuraRepository
 import com.example.player.AuraAudioPlayer
-import com.example.ui.theme.AmberNeon
+import com.example.ui.components.AuraAccentStrip
+import com.example.ui.components.AuraEmptyStateCard
+import com.example.ui.components.AuraPremiumCard
+import com.example.ui.components.AuraStatBadge
+import com.example.ui.components.MediaDeleteChoiceDialog
+import com.example.ui.components.MediaPermissionBannerCard
+import com.example.ui.components.auraAccentForIndex
+import com.example.ui.theme.BlueNeon
 import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.CyanBright
 import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.EmeraldNeon
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RoseNeon
 import com.example.ui.theme.SurfaceDark
 import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.VioletNeon
+import com.example.util.MediaDeleteManager
+import com.example.util.MediaPermissionState
+import com.example.util.PermanentDeleteOutcome
+import com.example.util.formatMediaDuration
+import com.example.util.formatMediaSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
-import java.util.Locale
+
+private data class MusicGroupFilter(
+    val kind: String, // "folder", "artist", "album"
+    val value: String
+)
 
 @Composable
 fun MusicScreen(
     repository: AuraRepository,
     player: AuraAudioPlayer,
+    permissionState: MediaPermissionState,
+    activeSubTab: String = "songs",
+    onSubTabChange: (String) -> Unit = {},
+    onRequestAudioPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenSidebar: () -> Unit,
     onShareTrack: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val allAudio by repository.audioTracks.collectAsState(initial = emptyList())
+    val favoriteAudio by repository.favoriteAudioTracks.collectAsState(initial = emptyList())
+    val scanStatus by repository.scanStatus.collectAsState()
     val playerState by player.state.collectAsState()
 
-    // Sub-Tabs: "songs", "playlists", "folders", "artists", "albums"
-    var activeSubTab by remember { mutableStateOf("songs") }
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var groupFilter by remember { mutableStateOf<MusicGroupFilter?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchExpanded by remember { mutableStateOf(false) }
-    var sortOrder by remember { mutableStateOf("name") }
+    var sortOrder by remember { mutableStateOf("name") } // "name", "date", "folder"
 
-    // Dialogs & Feedback
+    // Dialogs & Toast
     var infoTargetTrack by remember { mutableStateOf<MediaItem?>(null) }
     var deleteTargetTrack by remember { mutableStateOf<MediaItem?>(null) }
+    var pendingConsentDelete by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
     var musicToast by remember { mutableStateOf<String?>(null) }
 
-    // Phone audio file import launcher
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
-    ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                uris.forEachIndexed { idx, uri ->
-                    val fileName = "Audio_${System.currentTimeMillis()}_${idx + 1}.mp3"
-                    val item = MediaItem(
-                        id = "imported-${System.currentTimeMillis()}-$idx",
-                        name = fileName,
-                        type = "audio",
-                        size = 4_000_000L,
-                        duration = 180L,
-                        uri = uri.toString(),
-                        folder = "Phone Audio",
-                        format = "MP3",
-                        artist = "Phone Storage",
-                        album = "Imported",
-                        bitrate = "320kbps",
-                        addedAt = System.currentTimeMillis()
-                    )
-                    repository.insertMedia(item)
-                }
-                musicToast = "✓ ${uris.size} tracks imported from device storage"
-                delay(3000)
-                musicToast = null
-            }
+    fun showToast(message: String) {
+        musicToast = message
+        scope.launch {
+            delay(2800)
+            if (musicToast == message) musicToast = null
         }
     }
 
-    // Grouping
-    val foldersMap = remember(allAudio) {
-        allAudio.groupBy { it.folder.ifEmpty { "Download" } }
-    }
-    val artistsMap = remember(allAudio) {
-        allAudio.groupBy { it.artist ?: "Unknown Artist" }
-    }
-    val albumsMap = remember(allAudio) {
-        allAudio.groupBy { it.album ?: "Unknown Album" }
+    val deleteConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingConsentDelete
+        pendingConsentDelete = null
+        if (pending == null) return@rememberLauncherForActivityResult
+        val (item, exactName) = pending
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                player.removeTrackFromQueue(item.id)
+                repository.deleteMedia(item.id)
+                repository.scanDeviceMedia()
+                showToast("Permanently deleted \"$exactName\" from device")
+            }
+        } else {
+            showToast("Deletion cancelled — \"$exactName\" was kept on device")
+        }
     }
 
-    // Filtered list
-    val displayedTracks = remember(allAudio, selectedFolder, searchQuery, sortOrder) {
-        allAudio.filter { t ->
-            val matchFolder = selectedFolder == null || t.folder == selectedFolder
-            val matchSearch = searchQuery.isEmpty() ||
-                    t.name.contains(searchQuery, ignoreCase = true) ||
-                    (t.artist?.contains(searchQuery, ignoreCase = true) == true) ||
-                    t.folder.contains(searchQuery, ignoreCase = true)
-            matchFolder && matchSearch
+    val foldersMap = remember(allAudio) {
+        allAudio.groupBy { it.folder.ifBlank { "Music" } }
+            .entries.sortedBy { it.key.lowercase() }
+    }
+    val artistsMap = remember(allAudio) {
+        allAudio.groupBy { it.artist?.takeIf { a -> a.isNotBlank() } ?: "Unknown Artist" }
+            .entries.sortedBy { it.key.lowercase() }
+    }
+    val albumsMap = remember(allAudio) {
+        allAudio.groupBy { it.album?.takeIf { a -> a.isNotBlank() } ?: "Unknown Album" }
+            .entries.sortedBy { it.key.lowercase() }
+    }
+
+    val baseTrackSource = remember(activeSubTab, groupFilter, allAudio, favoriteAudio) {
+        when {
+            groupFilter != null -> {
+                val filter = groupFilter!!
+                allAudio.filter { item ->
+                    when (filter.kind) {
+                        "folder" -> item.folder.ifBlank { "Music" } == filter.value
+                        "artist" -> (item.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist") == filter.value
+                        "album" -> (item.album?.takeIf { it.isNotBlank() } ?: "Unknown Album") == filter.value
+                        else -> true
+                    }
+                }
+            }
+            activeSubTab == "favorites" -> favoriteAudio
+            else -> allAudio
+        }
+    }
+
+    val displayedTracks = remember(baseTrackSource, searchQuery, sortOrder) {
+        val q = searchQuery.trim()
+        baseTrackSource.filter { t ->
+            q.isEmpty() ||
+                t.name.contains(q, ignoreCase = true) ||
+                (t.artist?.contains(q, ignoreCase = true) == true) ||
+                (t.album?.contains(q, ignoreCase = true) == true) ||
+                t.folder.contains(q, ignoreCase = true)
         }.let { list ->
             when (sortOrder) {
                 "name" -> list.sortedBy { it.name.lowercase() }
                 "date" -> list.sortedByDescending { it.addedAt }
-                else -> list.sortedBy { it.folder }
+                else -> list.sortedBy { it.folder.lowercase() }
             }
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp)
-    ) {
-        // Sticky Header: Hamburger menu, App name, Search, Import
-        Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .padding(horizontal = 14.dp)
         ) {
-            IconButton(onClick = onOpenSidebar) {
-                Icon(
-                    imageVector = Icons.Default.Menu,
-                    contentDescription = "Open Sidebar",
-                    tint = Color.White
-                )
-            }
-
-            Text(
-                text = "Aura Player",
-                color = Color.White,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            musicToast = "Scanning device music..."
-                            val count = repository.scanDeviceMedia()
-                            musicToast = "✓ Scanned device media ($count found)"
-                            delay(3000)
-                            musicToast = null
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Scan Device Music",
-                        tint = CyanNeon
-                    )
-                }
-
-                IconButton(onClick = { isSearchExpanded = !isSearchExpanded }) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = if (isSearchExpanded) CyanNeon else Color.White
-                    )
-                }
-                // Import Audio Button
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(CyanNeon.copy(alpha = 0.2f))
-                        .border(1.dp, CyanNeon.copy(alpha = 0.5f), CircleShape)
-                        .clickable { filePickerLauncher.launch("audio/*") }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = "+ Import",
-                        color = CyanNeon,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // Search Input (Collapsible)
-        AnimatedVisibility(visible = isSearchExpanded) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search songs, artists, folders...", fontSize = 12.sp, color = Color.Gray) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = CyanNeon,
-                    unfocusedBorderColor = BorderSubtle,
-                    focusedContainerColor = SurfaceElevated,
-                    unfocusedContainerColor = SurfaceDark
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-                    .height(46.dp)
-            )
-        }
-
-        // Sub-tabs row: Songs | Playlists | Folders | Artists | Albums
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            listOf(
-                "songs" to "Songs (${allAudio.size})",
-                "folders" to "Folders (${foldersMap.size})",
-                "artists" to "Artists (${artistsMap.size})",
-                "albums" to "Albums (${albumsMap.size})"
-            ).forEach { (tabId, label) ->
-                Column(
-                    modifier = Modifier.clickable {
-                        activeSubTab = tabId
-                        selectedFolder = null
-                    }
-                ) {
-                    Text(
-                        text = label,
-                        color = if (activeSubTab == tabId && selectedFolder == null) CyanNeon else Color.Gray,
-                        fontSize = 13.sp,
-                        fontWeight = if (activeSubTab == tabId && selectedFolder == null) FontWeight.Bold else FontWeight.Medium
-                    )
-                    if (activeSubTab == tabId && selectedFolder == null) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 4.dp)
-                                .height(2.5.dp)
-                                .width(30.dp)
-                                .background(CyanNeon, RoundedCornerShape(2.dp))
-                        )
-                    }
-                }
-            }
-        }
-
-        // Action Strip when inside Songs: Play (Count), Shuffle, Sort
-        if (activeSubTab == "songs" && selectedFolder == null) {
+            // Top Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(top = 12.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Play All
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(CyanNeon.copy(alpha = 0.2f))
-                            .border(1.dp, CyanNeon.copy(alpha = 0.4f), CircleShape)
-                            .clickable {
-                                if (displayedTracks.isNotEmpty()) {
-                                    player.playTrack(displayedTracks[0], displayedTracks)
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    IconButton(
+                        onClick = onOpenSidebar,
+                        modifier = Modifier.testTag("music_menu_button")
                     ) {
-                        Icon(Icons.Default.PlayArrow, null, tint = CyanNeon, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Play (${displayedTracks.size})",
-                            color = CyanNeon,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = "Open Sidebar",
+                            tint = TextPrimary
                         )
                     }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    // Shuffle
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(SurfaceElevated)
-                            .clickable {
-                                player.toggleShuffle()
-                                if (displayedTracks.isNotEmpty()) {
-                                    player.playTrack(displayedTracks.random(), displayedTracks)
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Shuffle, null, tint = Color.LightGray, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Shuffle", color = Color.White, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Column {
+                        Text(
+                            text = "Aura Music",
+                            color = TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (scanStatus.isScanning) {
+                                "Scanning device audio..."
+                            } else {
+                                "${allAudio.size} songs • ${favoriteAudio.size} favorites"
+                            },
+                            color = CyanBright,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
 
-                // Sort toggle
-                IconButton(
-                    onClick = {
-                        sortOrder = when (sortOrder) {
-                            "name" -> "date"
-                            "date" -> "folder"
-                            else -> "name"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            if (!permissionState.hasAudioPermission) {
+                                onRequestAudioPermission()
+                            } else {
+                                scope.launch {
+                                    showToast("Rescanning device music...")
+                                    repository.scanDeviceMedia()
+                                    val count = repository.scanStatus.value.lastScannedAudioCount
+                                    showToast("Music library updated ($count songs found)")
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("music_refresh_button")
+                    ) {
+                        if (scanStatus.isScanning) {
+                            CircularProgressIndicator(
+                                color = CyanNeon,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Rescan Music",
+                                tint = CyanNeon
+                            )
                         }
-                    },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(Icons.Default.Sort, contentDescription = "Sort", tint = Color.Gray, modifier = Modifier.size(20.dp))
+                    }
+
+                    IconButton(
+                        onClick = { isSearchExpanded = !isSearchExpanded },
+                        modifier = Modifier.testTag("music_search_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (isSearchExpanded) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = "Search Music",
+                            tint = if (isSearchExpanded) CyanNeon else TextPrimary
+                        )
+                    }
                 }
             }
-        }
 
-        // Folder Breadcrumb header
-        if (selectedFolder != null) {
+            // Collapsible Search Input
+            AnimatedVisibility(visible = isSearchExpanded) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            "Search songs, artists, albums, folders...",
+                            fontSize = 13.sp,
+                            color = TextTertiary
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = CyanNeon)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CyanNeon,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedContainerColor = SurfaceElevated.copy(alpha = 0.9f),
+                        unfocusedContainerColor = SurfaceDark.copy(alpha = 0.9f),
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = CyanNeon
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .testTag("music_search_input")
+                )
+            }
+
+            // Scrollable Sub-Tabs: Songs | Favorites | Folders | Artists | Albums
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = { selectedFolder = null }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Column {
-                    Text(
-                        text = selectedFolder ?: "",
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${displayedTracks.size} songs inside",
-                        color = Color.Gray,
-                        fontSize = 11.sp
-                    )
+                val tabs = listOf(
+                    Triple("songs", "Songs (${allAudio.size})", CyanNeon),
+                    Triple("favorites", "Favorites (${favoriteAudio.size})", RoseNeon),
+                    Triple("folders", "Folders (${foldersMap.size})", BlueNeon),
+                    Triple("artists", "Artists (${artistsMap.size})", VioletNeon),
+                    Triple("albums", "Albums (${albumsMap.size})", CyanBright)
+                )
+                tabs.forEach { (tabId, label, accent) ->
+                    val isSelected = activeSubTab == tabId && groupFilter == null
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) accent.copy(alpha = 0.2f) else SurfaceDark.copy(alpha = 0.85f),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.2.dp else 1.dp,
+                            color = if (isSelected) accent else BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSubTabChange(tabId)
+                                groupFilter = null
+                            }
+                            .testTag("music_tab_$tabId")
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (isSelected) accent else TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                        )
+                    }
                 }
             }
-        }
 
-        // ======================================================================
-        // SONGS LIST (OR INSIDE A FOLDER)
-        // ======================================================================
-        if (activeSubTab == "songs" || selectedFolder != null) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 100.dp)
-            ) {
-                items(displayedTracks) { track ->
-                    val isCurrent = playerState.currentTrack?.id == track.id
-                    var isMenuOpen by remember { mutableStateOf(false) }
+            // Permission Banner if Audio Permission Missing
+            if (!permissionState.hasAudioPermission) {
+                MediaPermissionBannerCard(
+                    title = "Allow Music Library Access",
+                    description = "Grant audio permission so Aura Player can automatically scan your phone's songs, artists, albums, and folders.",
+                    primaryLabel = "Grant Music Access",
+                    accentColor = CyanNeon,
+                    onRequestPermission = onRequestAudioPermission,
+                    onOpenSettings = onOpenAppSettings,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
 
+            // Group Drill-Down Breadcrumb (Folder / Artist / Album)
+            groupFilter?.let { filter ->
+                AuraPremiumCard(
+                    accentColor = BlueNeon,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isCurrent) CyanNeon.copy(alpha = 0.12f) else SurfaceDark)
-                            .border(
-                                1.dp,
-                                if (isCurrent) CyanNeon.copy(alpha = 0.4f) else Color.Transparent,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .clickable { player.playTrack(track, displayedTracks) }
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconButton(onClick = { groupFilter = null }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = TextPrimary
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = filter.value,
+                                    color = TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${filter.kind.replaceFirstChar { it.uppercase() }} • ${displayedTracks.size} songs",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        if (displayedTracks.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = CyanNeon.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { player.playTrack(displayedTracks[0], displayedTracks) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, null, tint = CyanNeon, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Play All", color = CyanNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Action Strip for Songs / Favorites
+            val showingTrackList = activeSubTab == "songs" || activeSubTab == "favorites" || groupFilter != null
+            if (showingTrackList && groupFilter == null && displayedTracks.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CyanNeon.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { player.playTrack(displayedTracks[0], displayedTracks) }
+                                .testTag("music_play_all_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null, tint = CyanNeon, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Play (${displayedTracks.size})",
+                                    color = CyanNeon,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SurfaceElevated.copy(alpha = 0.9f),
+                            border = BorderStroke(1.dp, VioletNeon.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    player.toggleShuffle()
+                                    player.playTrack(displayedTracks.random(), displayedTracks)
+                                }
+                                .testTag("music_shuffle_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Shuffle, null, tint = VioletNeon, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Shuffle", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SurfaceElevated.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                sortOrder = when (sortOrder) {
+                                    "name" -> "date"
+                                    "date" -> "folder"
+                                    else -> "name"
+                                }
+                                showToast(
+                                    "Sorted by " + when (sortOrder) {
+                                        "name" -> "Title (A–Z)"
+                                        "date" -> "Recently Added"
+                                        else -> "Folder"
+                                    }
+                                )
+                            }
+                            .testTag("music_sort_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Avatar Artwork
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ObsidianBg)
-                                    .border(1.dp, SurfaceElevated, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MusicNote,
-                                    contentDescription = null,
-                                    tint = if (isCurrent) CyanNeon else Color.Gray,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.name.substringBeforeLast('.'),
-                                    color = if (isCurrent) CyanNeon else Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = "${track.artist ?: "Unknown"} • ${track.folder}",
-                                    color = Color.Gray,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
+                            Icon(Icons.Default.Sort, contentDescription = "Sort songs", tint = CyanBright, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = when (sortOrder) {
+                                    "name" -> "A-Z"
+                                    "date" -> "New"
+                                    else -> "Folder"
+                                },
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
+                    }
+                }
+            }
 
-                        // Three-Dots Menu
-                        Box {
-                            IconButton(
-                                onClick = { isMenuOpen = true },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "Options",
-                                    tint = Color.Gray,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+            // ==================================================================
+            // VIEW 1: SONGS / FAVORITES / GROUP DRILL-DOWN LIST
+            // ==================================================================
+            if (showingTrackList) {
+                if (displayedTracks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            activeSubTab == "favorites" -> AuraEmptyStateCard(
+                                icon = Icons.Default.Favorite,
+                                title = "No Favorite Songs Yet",
+                                subtitle = "Tap the heart button on any song card—or long-press a song—to keep your favorites here permanently.",
+                                accentColor = RoseNeon,
+                                actionLabel = "Browse Songs",
+                                onAction = { onSubTabChange("songs") }
+                            )
+                            searchQuery.isNotBlank() -> AuraEmptyStateCard(
+                                icon = Icons.Default.Search,
+                                title = "No Matching Songs",
+                                subtitle = "No tracks matched \"$searchQuery\".",
+                                accentColor = CyanNeon,
+                                actionLabel = "Clear Search",
+                                onAction = { searchQuery = "" }
+                            )
+                            !permissionState.hasAudioPermission -> AuraEmptyStateCard(
+                                icon = Icons.Default.MusicNote,
+                                title = "Music Permission Needed",
+                                subtitle = "Once allowed, Aura Player automatically discovers all music stored on your phone.",
+                                accentColor = CyanNeon,
+                                actionLabel = "Grant Permission",
+                                onAction = onRequestAudioPermission
+                            )
+                            else -> AuraEmptyStateCard(
+                                icon = Icons.Default.MusicNote,
+                                title = if (scanStatus.isScanning) "Scanning Your Device..." else "No Audio Files Found",
+                                subtitle = "Add MP3, M4A, FLAC, or WAV files to your device and tap Refresh to scan automatically.",
+                                accentColor = BlueNeon,
+                                actionLabel = "Rescan Music",
+                                onAction = {
+                                    scope.launch { repository.scanDeviceMedia() }
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 120.dp)
+                    ) {
+                        itemsIndexed(displayedTracks, key = { _, t -> t.id }) { index, track ->
+                            val isCurrent = playerState.currentTrack?.id == track.id
+                            val cardAccent = if (isCurrent) CyanNeon else if (track.isFavorite) RoseNeon else auraAccentForIndex(index)
+                            var isMenuOpen by remember { mutableStateOf(false) }
 
-                            DropdownMenu(
-                                expanded = isMenuOpen,
-                                onDismissRequest = { isMenuOpen = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Play Now") },
-                                    leadingIcon = { Icon(Icons.Default.PlayArrow, null, tint = CyanNeon) },
-                                    onClick = {
-                                        isMenuOpen = false
-                                        player.playTrack(track, displayedTracks)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Share / P2P Transfer") },
-                                    leadingIcon = { Icon(Icons.Default.Share, null, tint = EmeraldNeon) },
-                                    onClick = {
-                                        isMenuOpen = false
-                                        onShareTrack(track)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Set as Ringtone") },
-                                    leadingIcon = { Icon(Icons.Default.NotificationsActive, null, tint = AmberNeon) },
-                                    onClick = {
-                                        isMenuOpen = false
-                                        musicToast = "✓ \"${track.name}\" set as phone ringtone"
-                                        scope.launch {
-                                            delay(2500)
-                                            musicToast = null
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                AuraPremiumCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("song_card_${track.id}"),
+                                    accentColor = cardAccent,
+                                    isHighlighted = isCurrent,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    onClick = { player.playTrack(track, displayedTracks) },
+                                    onLongClick = { isMenuOpen = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AuraAccentStrip(
+                                            color = cardAccent,
+                                            height = 38.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+
+                                        // Track Artwork Icon
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(
+                                                            cardAccent.copy(alpha = 0.28f),
+                                                            ObsidianBg
+                                                        )
+                                                    )
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    cardAccent.copy(alpha = if (isCurrent) 0.7f else 0.3f),
+                                                    RoundedCornerShape(12.dp)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isCurrent && playerState.isPlaying) {
+                                                    Icons.Default.Equalizer
+                                                } else {
+                                                    Icons.Default.MusicNote
+                                                },
+                                                contentDescription = null,
+                                                tint = if (isCurrent) CyanBright else cardAccent,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(12.dp))
+
+                                        // Clean Song Metadata
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.name,
+                                                color = if (isCurrent) CyanBright else TextPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = "${track.artist ?: "Unknown Artist"} • ${track.album ?: track.folder}",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = formatMediaDuration(track.duration),
+                                                    color = CyanBright,
+                                                    fontSize = 10.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "• ${track.format} • ${track.folder}",
+                                                    color = TextTertiary,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+
+                                        // Heart Favorite Toggle Button
+                                        IconButton(
+                                            onClick = {
+                                                val nextFav = !track.isFavorite
+                                                scope.launch {
+                                                    repository.toggleFavorite(track.id, nextFav)
+                                                    player.updateTrackMetadata(track.copy(isFavorite = nextFav))
+                                                }
+                                                showToast(
+                                                    if (nextFav) "Added to Favorites" else "Removed from Favorites"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("favorite_button_${track.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (track.isFavorite) {
+                                                    Icons.Filled.Favorite
+                                                } else {
+                                                    Icons.Outlined.FavoriteBorder
+                                                },
+                                                contentDescription = if (track.isFavorite) {
+                                                    "Remove from Favorites"
+                                                } else {
+                                                    "Add to Favorites"
+                                                },
+                                                tint = if (track.isFavorite) RoseNeon else TextSecondary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+
+                                        // Overflow Menu Button (also opened via long-press on the card)
+                                        Box {
+                                            IconButton(
+                                                onClick = { isMenuOpen = true },
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .testTag("song_options_${track.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = "Song options",
+                                                    tint = TextSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+
+                                            DropdownMenu(
+                                                expanded = isMenuOpen,
+                                                onDismissRequest = { isMenuOpen = false },
+                                                modifier = Modifier.background(SurfaceElevated)
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                                            color = TextPrimary
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                                            contentDescription = null,
+                                                            tint = RoseNeon
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        val nextFav = !track.isFavorite
+                                                        scope.launch {
+                                                            repository.toggleFavorite(track.id, nextFav)
+                                                            player.updateTrackMetadata(track.copy(isFavorite = nextFav))
+                                                        }
+                                                        showToast(
+                                                            if (nextFav) "Added to Favorites" else "Removed from Favorites"
+                                                        )
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Play Next", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Filled.QueueMusic,
+                                                            contentDescription = null,
+                                                            tint = CyanNeon
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        player.playNext(track)
+                                                        showToast("Queued \"${track.name}\" to play next")
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Song Information", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.Info, contentDescription = null, tint = BlueNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        infoTargetTrack = track
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Play Now", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = EmeraldNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        player.playTrack(track, displayedTracks)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Equalizer & Effects", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.Equalizer, contentDescription = null, tint = VioletNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        player.setFullPlayerOpen(true)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Share / P2P Transfer", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.Share, contentDescription = null, tint = EmeraldNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        onShareTrack(track)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Delete Song", color = RoseNeon) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.Delete, contentDescription = null, tint = RoseNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        deleteTargetTrack = track
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Equalizer & Presets") },
-                                    leadingIcon = { Icon(Icons.Default.Equalizer, null, tint = VioletNeon) },
-                                    onClick = {
-                                        isMenuOpen = false
-                                        player.setFullPlayerOpen(true)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Song Information") },
-                                    leadingIcon = { Icon(Icons.Default.Info, null, tint = Color.LightGray) },
-                                    onClick = {
-                                        isMenuOpen = false
-                                        infoTargetTrack = track
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Delete Song", color = RoseNeon) },
-                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = RoseNeon) },
-                                    onClick = {
-                                        isMenuOpen = false
-                                        deleteTargetTrack = track
-                                    }
-                                )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // ======================================================================
-        // SUB-TAB 2: FOLDERS VIEW
-        // ======================================================================
-        if (activeSubTab == "folders" && selectedFolder == null) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 100.dp)
-            ) {
-                items(foldersMap.entries.toList()) { entry ->
-                    Row(
+            // ==================================================================
+            // VIEW 2: FOLDERS
+            // ==================================================================
+            if (activeSubTab == "folders" && groupFilter == null) {
+                if (foldersMap.isEmpty()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(SurfaceDark)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
-                            .clickable { selectedFolder = entry.key }
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CyanNeon.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
+                        AuraEmptyStateCard(
+                            icon = Icons.Default.Folder,
+                            title = "No Music Folders Yet",
+                            subtitle = "Audio folders on your phone appear here automatically after scanning.",
+                            accentColor = BlueNeon
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 120.dp)
+                    ) {
+                        itemsIndexed(foldersMap, key = { _, e -> e.key }) { index, entry ->
+                            val accent = auraAccentForIndex(index)
+                            val totalBytes = entry.value.sumOf { it.size }
+                            AuraPremiumCard(
+                                accentColor = accent,
+                                showBottomAccentStrip = true,
+                                contentPadding = PaddingValues(14.dp),
+                                onClick = { groupFilter = MusicGroupFilter("folder", entry.key) }
                             ) {
-                                Icon(Icons.Default.Folder, null, tint = CyanNeon, modifier = Modifier.size(24.dp))
-                            }
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column {
-                                Text(entry.key, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text("${entry.value.size} songs", color = Color.Gray, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        AuraAccentStrip(color = accent, height = 38.dp)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(accent.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Folder, null, tint = accent, modifier = Modifier.size(24.dp))
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.key,
+                                                color = TextPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = "${entry.value.size} songs • ${formatMediaSize(totalBytes)}",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                    AuraStatBadge(text = "Open", accentColor = accent)
+                                }
                             }
                         }
-                        Text("Open →", color = CyanNeon, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
-        }
 
-        // ======================================================================
-        // SUB-TAB 3: ARTISTS VIEW
-        // ======================================================================
-        if (activeSubTab == "artists" && selectedFolder == null) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 100.dp)
-            ) {
-                items(artistsMap.entries.toList()) { entry ->
-                    Row(
+            // ==================================================================
+            // VIEW 3: ARTISTS
+            // ==================================================================
+            if (activeSubTab == "artists" && groupFilter == null) {
+                if (artistsMap.isEmpty()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(SurfaceDark)
-                            .clickable {
-                                searchQuery = entry.key
-                                activeSubTab = "songs"
-                            }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(VioletNeon.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Person, null, tint = VioletNeon, modifier = Modifier.size(24.dp))
-                        }
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column {
-                            Text(entry.key, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("${entry.value.size} tracks", color = Color.Gray, fontSize = 11.sp)
+                        AuraEmptyStateCard(
+                            icon = Icons.Default.Person,
+                            title = "No Artists Found",
+                            subtitle = "Artist groups are created automatically from your songs' audio metadata.",
+                            accentColor = VioletNeon
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 120.dp)
+                    ) {
+                        itemsIndexed(artistsMap, key = { _, e -> e.key }) { index, entry ->
+                            val accent = auraAccentForIndex(index + 2)
+                            AuraPremiumCard(
+                                accentColor = accent,
+                                contentPadding = PaddingValues(14.dp),
+                                onClick = { groupFilter = MusicGroupFilter("artist", entry.key) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .background(accent.copy(alpha = 0.2f))
+                                                .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Person, null, tint = accent, modifier = Modifier.size(24.dp))
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.key,
+                                                color = TextPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (entry.value.size == 1) "1 song" else "${entry.value.size} songs",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                    AuraStatBadge(text = "${entry.value.size}", accentColor = accent)
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // ======================================================================
-        // SUB-TAB 4: ALBUMS VIEW
-        // ======================================================================
-        if (activeSubTab == "albums" && selectedFolder == null) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 100.dp)
-            ) {
-                items(albumsMap.entries.toList()) { entry ->
-                    Column(
+            // ==================================================================
+            // VIEW 4: ALBUMS
+            // ==================================================================
+            if (activeSubTab == "albums" && groupFilter == null) {
+                if (albumsMap.isEmpty()) {
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(SurfaceDark)
-                            .clickable {
-                                searchQuery = entry.key
-                                activeSubTab = "songs"
-                            }
-                            .padding(12.dp)
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(110.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ObsidianBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.MusicNote, null, tint = CyanNeon, modifier = Modifier.size(36.dp))
+                        AuraEmptyStateCard(
+                            icon = Icons.Default.Album,
+                            title = "No Albums Found",
+                            subtitle = "Albums appear automatically from your scanned audio files.",
+                            accentColor = CyanNeon
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 120.dp)
+                    ) {
+                        itemsIndexed(albumsMap, key = { _, e -> e.key }) { index, entry ->
+                            val accent = auraAccentForIndex(index)
+                            AuraPremiumCard(
+                                accentColor = accent,
+                                showBottomAccentStrip = true,
+                                contentPadding = PaddingValues(12.dp),
+                                onClick = { groupFilter = MusicGroupFilter("album", entry.key) }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(98.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    accent.copy(alpha = 0.25f),
+                                                    ObsidianBg
+                                                )
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Album, null, tint = accent, modifier = Modifier.size(38.dp))
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = entry.key,
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (entry.value.size == 1) "1 track" else "${entry.value.size} tracks",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(entry.key, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("${entry.value.size} tracks", color = Color.Gray, fontSize = 10.sp)
                     }
                 }
             }
@@ -680,67 +1113,121 @@ fun MusicScreen(
         infoTargetTrack?.let { track ->
             AlertDialog(
                 onDismissRequest = { infoTargetTrack = null },
-                title = { Text("Song Information") },
+                containerColor = SurfaceElevated,
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AuraAccentStrip(color = CyanNeon, height = 20.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Song Information", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    }
+                },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Title: ${track.name}", color = Color.White, fontSize = 12.sp)
-                        Text("Artist: ${track.artist ?: "Unknown"}", color = Color.LightGray, fontSize = 12.sp)
-                        Text("Folder: ${track.folder}", color = Color.LightGray, fontSize = 12.sp)
-                        Text("Format: ${track.format}", color = Color.LightGray, fontSize = 12.sp)
-                        Text("Bitrate: ${track.bitrate ?: "320kbps"}", color = Color.LightGray, fontSize = 12.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SongInfoRow("Title", track.name)
+                        SongInfoRow("Artist", track.artist ?: "Unknown Artist")
+                        SongInfoRow("Album", track.album ?: "Unknown Album")
+                        SongInfoRow("Folder", track.folder)
+                        SongInfoRow("Duration", formatMediaDuration(track.duration))
+                        SongInfoRow("File Size", formatMediaSize(track.size))
+                        SongInfoRow("Format", track.format)
+                        SongInfoRow("Favorite", if (track.isFavorite) "Yes ♥" else "No")
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { infoTargetTrack = null }) { Text("Close") }
+                    TextButton(onClick = { infoTargetTrack = null }) {
+                        Text("Close", color = CyanNeon, fontWeight = FontWeight.Bold)
+                    }
                 }
             )
         }
 
-        // Delete Confirmation Dialog
+        // Two-Step Delete Choice & Permanent Device Deletion Dialog
         deleteTargetTrack?.let { track ->
-            AlertDialog(
-                onDismissRequest = { deleteTargetTrack = null },
-                title = { Text("Delete Song?") },
-                text = { Text("Delete \"${track.name}\" from library?") },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                repository.deleteMedia(track.id)
-                                deleteTargetTrack = null
-                                musicToast = "✓ Song deleted from library"
-                                delay(2500)
-                                musicToast = null
+            MediaDeleteChoiceDialog(
+                item = track,
+                mediaLabel = "Song",
+                onRemoveFromAppOnly = { target ->
+                    scope.launch {
+                        player.removeTrackFromQueue(target.id)
+                        repository.deleteMedia(target.id)
+                        deleteTargetTrack = null
+                        showToast("Removed \"${target.name}\" from Aura Player (file kept on device)")
+                    }
+                },
+                onConfirmPermanentDelete = { target, exactFileName ->
+                    deleteTargetTrack = null
+                    scope.launch {
+                        when (val outcome = MediaDeleteManager.requestPermanentDeviceDelete(context, target, exactFileName)) {
+                            is PermanentDeleteOutcome.DeletedFromStorage -> {
+                                player.removeTrackFromQueue(target.id)
+                                repository.deleteMedia(target.id)
+                                repository.scanDeviceMedia()
+                                showToast("Permanently deleted \"${outcome.exactFileName}\" from device")
+                            }
+                            is PermanentDeleteOutcome.RequiresUserConsent -> {
+                                pendingConsentDelete = outcome.item to outcome.exactFileName
+                                try {
+                                    deleteConsentLauncher.launch(
+                                        IntentSenderRequest.Builder(outcome.intentSender).build()
+                                    )
+                                } catch (e: Exception) {
+                                    pendingConsentDelete = null
+                                    showToast("Could not open Android delete confirmation: ${e.message ?: "error"}")
+                                }
+                            }
+                            is PermanentDeleteOutcome.Failed -> {
+                                showToast(outcome.reason)
                             }
                         }
-                    ) {
-                        Text("Delete", color = RoseNeon, fontWeight = FontWeight.Bold)
                     }
                 },
-                dismissButton = {
-                    TextButton(onClick = { deleteTargetTrack = null }) { Text("Cancel") }
-                }
+                onDismiss = { deleteTargetTrack = null }
             )
         }
 
-        // In-App Toast
+        // Floating In-App Toast
         AnimatedVisibility(
             visible = musicToast != null,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.CenterHorizontally)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 84.dp)
         ) {
             musicToast?.let { msg ->
-                Box(
-                    modifier = Modifier
-                        .padding(bottom = 70.dp)
-                        .background(SurfaceElevated, RoundedCornerShape(12.dp))
-                        .border(1.dp, CyanNeon.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceElevated,
+                    border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.55f))
                 ) {
-                    Text(text = msg, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = msg,
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SongInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = label, color = TextSecondary, fontSize = 12.sp)
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            color = TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

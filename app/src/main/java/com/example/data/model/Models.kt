@@ -39,6 +39,16 @@ data class VaultItem(
     val originalMediaId: String? = null
 )
 
+@Entity(tableName = "notes")
+data class NoteItem(
+    @PrimaryKey val id: String,
+    val title: String,
+    val content: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isPinned: Boolean = false
+)
+
 data class EqualizerPreset(
     val id: String,
     val name: String,
@@ -54,14 +64,44 @@ val DEFAULT_EQUALIZER_PRESETS = listOf(
     EqualizerPreset("electronic", "Electronic Dance", listOf(7, 4, 0, 4, 6))
 )
 
-enum class AppTheme(val displayName: String, val subtitle: String) {
-    NEON_ANIME("Neon Anime", "Cyan & purple glow"),
-    CYBER_NINJA("Cyber Ninja", "Black & red energy"),
-    SAKURA_DREAM("Sakura Dream", "Pink & violet blossoms"),
-    DARK_SHADOW("Dark Shadow", "Deep violet planetary orbs"),
-    GALAXY_ANIME("Galaxy Anime", "Cosmic nebulae & starfield"),
-    ELECTRIC_AURA("Electric Aura", "Electric blue sinusoidal ribbons"),
-    CUSTOM("Custom Photo", "Gallery wallpaper")
+enum class AppTheme(
+    val displayName: String,
+    val subtitle: String,
+    val badgeTag: String
+) {
+    AURORA_GLOW("Aurora Glow", "Northern teal & emerald ribbons", "Aurora"),
+    CYBERPUNK_NEON("Cyberpunk Neon", "Electric cyan & magenta grid", "Cyber"),
+    AMOLED_BLACK("AMOLED Black", "Pure pitch black & ice accent", "AMOLED"),
+    OCEAN_BLUE("Ocean Blue", "Abyssal sapphire & aqua tide", "Ocean"),
+    PURPLE_GALAXY("Purple Galaxy", "Cosmic violet & stardust mist", "Galaxy"),
+    SUNSET_GRADIENT("Sunset Gradient", "Amber horizon & coral dusk", "Sunset"),
+    EMERALD_GLASS("Emerald Glass", "Frosted jade & mint refraction", "Glass"),
+    CRIMSON_NEON("Crimson Neon", "Ruby laser & obsidian edge", "Crimson"),
+    ARCTIC_FROST("Arctic Frost", "Glacier ice & crisp silver", "Frost"),
+    MIDNIGHT_LUXURY("Midnight Luxury", "Champagne gold & velvet navy", "Luxury"),
+    ELECTRIC_VIOLET("Electric Violet", "High-voltage indigo & ultraviolet", "Violet"),
+    MATRIX_GREEN("Matrix Green", "Phosphor green digital rain", "Matrix"),
+    ROSE_GOLD("Rose Gold", "Blush metallic & warm plum", "Rose"),
+    HOLOGRAPHIC("Holographic", "Iridescent prism shimmer", "Holo"),
+    DEEP_SPACE("Deep Space", "Infinite cosmos & pulsar rings", "Space");
+
+    companion object {
+        fun fromStoredName(stored: String?): AppTheme {
+            if (stored.isNullOrBlank()) return CYBERPUNK_NEON
+            entries.firstOrNull { it.name == stored }?.let { return it }
+            // Graceful migration for legacy theme names from earlier versions
+            return when (stored) {
+                "NEON_ANIME" -> CYBERPUNK_NEON
+                "CYBER_NINJA" -> CRIMSON_NEON
+                "SAKURA_DREAM" -> ROSE_GOLD
+                "DARK_SHADOW" -> PURPLE_GALAXY
+                "GALAXY_ANIME" -> DEEP_SPACE
+                "ELECTRIC_AURA" -> OCEAN_BLUE
+                "CUSTOM" -> AMOLED_BLACK
+                else -> CYBERPUNK_NEON
+            }
+        }
+    }
 }
 
 enum class PlayerTemplate(val displayName: String, val desc: String) {
@@ -71,16 +111,4 @@ enum class PlayerTemplate(val displayName: String, val desc: String) {
     STUDIO_CASSETTE("Studio Cassette Deck", "Dual rotating spools & analog LED VU meter"),
     PULSAR_RADIAL("Radial Pulsar Visualizer", "360-degree circular audio wave pulse ring"),
     ALBUM_STAGE("Cinematic Album Stage", "High-res full-bleed album showcase with peeking disc")
-}
-
-enum class CameraAspect(val label: String, val ratioWidth: Int, val ratioHeight: Int) {
-    ASPECT_9_16("9:16", 9, 16),
-    ASPECT_16_9("16:9", 16, 9),
-    ASPECT_4_3("4:3", 4, 3),
-    ASPECT_1_1("1:1", 1, 1)
-}
-
-enum class CameraFacingMode(val label: String) {
-    BACK("Rear (Main)"),
-    FRONT("Front (Selfie)")
 }
