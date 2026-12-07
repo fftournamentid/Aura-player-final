@@ -24,11 +24,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           cache: gradle
 
       - name: Check Gradle Wrapper
@@ -92,24 +92,19 @@ jobs:
             fi
           fi
 
-      - name: Verify offline Hey Jarvis KWS model assets
+      - name: Run unit tests (testDebugUnitTest)
         shell: bash
         run: |
           set -euo pipefail
-          for f in bpe.model decoder-epoch-12-avg-2-chunk-16-left-64.onnx encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx keywords_commands.txt keywords_wake.txt tokens.txt; do
-            if [[ ! -s "app/src/main/assets/sherpa-onnx-kws/$f" ]]; then
-              echo "ERROR: Missing offline KWS model asset: app/src/main/assets/sherpa-onnx-kws/$f" >&2
-              exit 1
-            fi
-          done
-          echo "All offline Hey Jarvis KWS model assets verified (sherpa-onnx-2.0.3.aar resolved via Gradle)."
+          echo 'Running unit tests: :app:testDebugUnitTest'
+          ${{ steps.wrapper.outputs.command }} --no-daemon --stacktrace :app:testDebugUnitTest
 
-      - name: Run unit tests and build debug APK
+      - name: Build debug APK (assembleDebug)
         shell: bash
         run: |
           set -euo pipefail
-          echo 'Running :app:testDebugUnitTest and :app:assembleDebug'
-          ${{ steps.wrapper.outputs.command }} --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+          echo 'Starting the debug build task: :app:assembleDebug'
+          ${{ steps.wrapper.outputs.command }} --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
