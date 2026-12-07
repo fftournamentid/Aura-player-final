@@ -92,6 +92,15 @@ jobs:
             fi
           fi
 
+      - name: Clean obsolete removed Camera Studio file if present
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -e app/src/main/java/com/example/ui/camera ]]; then
+            echo 'Removing obsolete Camera Studio directory left over from earlier Git history.'
+            rm -rf app/src/main/java/com/example/ui/camera
+          fi
+
       - name: Run unit tests (testDebugUnitTest)
         shell: bash
         run: |
