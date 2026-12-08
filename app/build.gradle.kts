@@ -1,4 +1,12 @@
+import java.awt.AlphaComposite
+import java.awt.Color as AwtColor
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.geom.RoundRectangle2D
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.util.Base64
+import javax.imageio.ImageIO
 
 plugins {
   alias(libs.plugins.android.application)
@@ -220,6 +228,78 @@ tasks
     it.name in setOf("validateSigningDebug", "writeDebugSigningConfigVersions", "packageDebug")
   }
   .configureEach { dependsOn(ensureDebugKeystore) }
+
+abstract class GenerateAuraBrandResourcesTask : DefaultTask() {
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NONE)
+  abstract val logoBase64File: RegularFileProperty
+
+  @get:OutputDirectory
+  abstract val outputResDir: DirectoryProperty
+
+  @TaskAction
+  fun generate() {
+    System.setProperty("java.awt.headless", "true")
+    val rawBase64 = logoBase64File.get().asFile.readText().replace(Regex("\\s+"), "")
+    val jpgBytes = Base64.getDecoder().decode(rawBase64)
+
+    val drawableNodpiDir = File(outputResDir.get().asFile, "drawable-nodpi")
+    drawableNodpiDir.mkdirs()
+
+    // In-app Aura Player brand logo (R.drawable.aura_app_logo)
+    File(drawableNodpiDir, "aura_app_logo.jpg").writeBytes(jpgBytes)
+
+    // Adaptive launcher foreground (R.drawable.ic_launcher_aura_fg)
+    // 432x432 canvas with 312x312 rounded-square artwork centered in the adaptive icon safe zone.
+    val fgCanvasSize = 432
+    val fgArtSize = 312
+    val fgOffset = (fgCanvasSize - fgArtSize) / 2
+    val fgImage = BufferedImage(fgCanvasSize, fgCanvasSize, BufferedImage.TYPE_INT_ARGB)
+    val g: Graphics2D = fgImage.createGraphics()
+    try {
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+      g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+      g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+      g.composite = AlphaComposite.Clear
+      g.fillRect(0, 0, fgCanvasSize, fgCanvasSize)
+      g.composite = AlphaComposite.SrcOver
+
+      g.clip = RoundRectangle2D.Float(
+        fgOffset.toFloat(),
+        fgOffset.toFloat(),
+        fgArtSize.toFloat(),
+        fgArtSize.toFloat(),
+        56f,
+        56f
+      )
+
+      val decoded = ImageIO.read(ByteArrayInputStream(jpgBytes))
+      if (decoded != null) {
+        g.drawImage(decoded, fgOffset, fgOffset, fgArtSize, fgArtSize, null)
+      } else {
+        g.color = AwtColor(0x07, 0x0B, 0x14)
+        g.fillRect(fgOffset, fgOffset, fgArtSize, fgArtSize)
+      }
+    } finally {
+      g.dispose()
+    }
+    ImageIO.write(fgImage, "png", File(drawableNodpiDir, "ic_launcher_aura_fg.png"))
+  }
+}
+
+androidComponents {
+  onVariants { variant ->
+    val capName = variant.name.replaceFirstChar { it.uppercase() }
+    val brandTask = tasks.register<GenerateAuraBrandResourcesTask>("generate${capName}AuraBrandResources") {
+      logoBase64File.set(layout.projectDirectory.file("aura_app_logo.jpg.base64"))
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(
+      brandTask,
+      GenerateAuraBrandResourcesTask::outputResDir
+    )
+  }
+}
+
 
 
 

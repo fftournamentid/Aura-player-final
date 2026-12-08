@@ -249,10 +249,10 @@ function renderHtml(apk) {
       <article class="card">
         <h2>Included Modules</h2>
         <ul>
-          <li><strong>More Settings Dashboard:</strong> Compact horizontal cards opening 9 dedicated detail screens with Edit dialogs, confirmations & haptic feedback.</li>
-          <li><strong>Fixed Top-Right QR Studio:</strong> Text, URL, Phone, Email, Wi-Fi, Contact vCard, color/dot styles, Save PNG, Share & offline scan.</li>
-          <li><strong>My Hisaab & Notebook:</strong> Full-screen note editor with auto-draft recovery, 7 transaction types, PDF statements & reminders.</li>
-          <li><strong>Adaptive 90 Hz & Offline Voice:</strong> Respects device display modes + offline wake word service (Camera Studio removed).</li>
+          <li><strong>More Settings Dashboard:</strong> Priority services at top (Drive Backup, P2P Transfer, AI Assistant, Hey Jarvis) + compact setting cards with three-dot overflow menus &amp; confirmations.</li>
+          <li><strong>QR Code Studio:</strong> Solid &amp; gradient colors, HEX picker, 4 dot &amp; corner eye styles, custom center logo upload, 11 templates, 9 offline formats (including UPI &amp; WhatsApp), Save/Share &amp; offline scan.</li>
+          <li><strong>Themes &amp; UI Polish:</strong> 7 simple light/dark themes + 15 signature dark themes, custom Aura Player app icon &amp; branding, fixed My Hisaab header, slim video title bar &amp; drag-to-dismiss floating bubble.</li>
+          <li><strong>Playback &amp; Voice:</strong> Full video &amp; music seek/speed controls, Android MediaSession notification controls, system-respecting haptic feedback &amp; offline Sherpa-ONNX wake-word service.</li>
         </ul>
       </article>
 

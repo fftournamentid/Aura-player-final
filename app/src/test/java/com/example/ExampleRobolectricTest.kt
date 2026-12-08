@@ -6,8 +6,10 @@ import com.example.drive.AuraBackupManager
 import com.example.drive.BackupCategory
 import com.example.drive.GoogleDriveClient
 import com.example.qr.QrCodeEngine
+import androidx.core.content.ContextCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +25,17 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Aura Player", appName)
+  }
+
+  @Test
+  fun `launcher icons and aura brand drawables resolve without missing resources`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_launcher_background))
+    assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground))
+    assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_launcher_aura_fg))
+    assertNotNull(ContextCompat.getDrawable(context, R.drawable.aura_app_logo))
+    assertNotNull(ContextCompat.getDrawable(context, R.mipmap.ic_launcher))
+    assertNotNull(ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round))
   }
 
   @Test
