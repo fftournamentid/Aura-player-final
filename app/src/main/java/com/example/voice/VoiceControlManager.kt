@@ -212,21 +212,6 @@ class VoiceControlManager(
     }
 
     /**
-     * Fuzzy-matches a spoken or typed song query (e.g., "Play Tum Hi Ho") against the local MediaStore audio library.
-     */
-    fun executeSpokenSongQuery(query: String) {
-        scope.launch {
-            val result = executor.executePlaySongByName(query)
-            _uiState.update {
-                it.copy(
-                    errorMessage = null,
-                    lastFeedbackMessage = result.message
-                )
-            }
-        }
-    }
-
-    /**
      * Called by VoiceControlService once startForeground() succeeds.
      */
     internal fun onServiceStarted(

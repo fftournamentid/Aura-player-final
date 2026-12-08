@@ -260,11 +260,11 @@ fun MusicScreen(
                 .fillMaxSize()
                 .padding(horizontal = 14.dp)
         ) {
-            // Top Header
+            // Top Header (reserves end space for permanent top-right QR shortcut)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 10.dp),
+                    .padding(top = 12.dp, bottom = 10.dp, end = 52.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {

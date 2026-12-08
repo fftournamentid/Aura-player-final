@@ -20,6 +20,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -121,34 +122,41 @@ class GeminiAssistantEngine(
     }
 
     suspend fun executeConfirmedFinancialAction(action: PendingFinancialAction): Result<String> {
-        return when (action) {
-            is PendingFinancialAction.SaveTransaction -> {
-                val res = repository.saveHisabTransaction(
-                    existingId = null,
-                    customerId = action.customer.id,
-                    amountPaise = action.amountPaise,
-                    type = action.type,
-                    description = action.description,
-                    timestamp = System.currentTimeMillis()
-                )
-                res.map {
-                    val dir = if (action.type == HisabTransactionEntity.TYPE_RECEIVED) "Money Received" else "Money Given"
+        return runCatching {
+            val now = System.currentTimeMillis()
+            when (action) {
+                is PendingFinancialAction.SaveTransaction -> {
+                    val entity = HisabTransactionEntity(
+                        id = "htx-${UUID.randomUUID()}",
+                        customerId = action.customer.id,
+                        amountPaise = action.amountPaise,
+                        type = action.type,
+                        description = action.description,
+                        timestamp = now,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                    repository.saveHisabTransaction(entity)
+                    val dir = HisabTransactionEntity.displayLabel(action.type)
                     "Confirmed & saved: $dir ${HisabLedgerCalculator.formatRupees(action.amountPaise)} for ${action.customer.name}."
                 }
-            }
-            is PendingFinancialAction.CreateCustomer -> {
-                val res = repository.saveHisabCustomer(
-                    existingId = null,
-                    name = action.name,
-                    phone = action.phone,
-                    address = "",
-                    notes = "Added via Aura Assistant",
-                    customerType = HisabCustomerEntity.TYPE_CUSTOMER,
-                    category = "General",
-                    openingBalancePaise = 0L
-                )
-                res.map {
-                    "Confirmed & added customer: ${it.name} (${it.phone})."
+                is PendingFinancialAction.CreateCustomer -> {
+                    val normPhone = HisabLedgerCalculator.normalizePhone(action.phone)
+                    val entity = HisabCustomerEntity(
+                        id = "hcust-${UUID.randomUUID()}",
+                        name = action.name.trim(),
+                        phone = action.phone.trim(),
+                        normalizedPhone = normPhone,
+                        address = "",
+                        notes = "Added via Aura Assistant",
+                        customerType = HisabCustomerEntity.TYPE_CUSTOMER,
+                        category = "General",
+                        openingBalancePaise = 0L,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                    val saved = repository.saveHisabCustomer(entity)
+                    "Confirmed & added customer: ${saved.name} (${saved.phone})."
                 }
             }
         }
@@ -191,11 +199,11 @@ class GeminiAssistantEngine(
                 }
             }
             AssistantIntent.NextSong -> {
-                withContext(Dispatchers.Main) { audioPlayer.next() }
+                withContext(Dispatchers.Main) { audioPlayer.nextTrack() }
                 AssistantResponse("Skipped to next song.", usedGemini)
             }
             AssistantIntent.PreviousSong -> {
-                withContext(Dispatchers.Main) { audioPlayer.previous() }
+                withContext(Dispatchers.Main) { audioPlayer.prevTrack() }
                 AssistantResponse("Played previous song.", usedGemini)
             }
             AssistantIntent.VolumeUp -> {
@@ -209,7 +217,7 @@ class GeminiAssistantEngine(
             AssistantIntent.AddCurrentToFavorites -> {
                 val cur = audioPlayer.state.value.currentTrack
                 if (cur != null) {
-                    repository.setFavorite(cur.id, true)
+                    repository.toggleFavorite(cur.id, true)
                     AssistantResponse("Added \"${cur.name}\" to Favorites.", usedGemini)
                 } else {
                     AssistantResponse("No song is currently playing to add to Favorites.", usedGemini)
@@ -220,7 +228,7 @@ class GeminiAssistantEngine(
                 AssistantResponse("Opening Notebook.", usedGemini)
             }
             is AssistantIntent.CreateNote -> {
-                repository.createNote(intent.title, intent.content, isPinned = false)
+                repository.saveNote(existingId = null, title = intent.title, content = intent.content, isPinned = false)
                 AssistantResponse("Created note \"${intent.title}\".", usedGemini)
             }
             is AssistantIntent.SearchNotes -> {

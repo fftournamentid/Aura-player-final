@@ -102,22 +102,6 @@ fun VoiceControlSettingsSection(
             }
         }
     }
-    var showSongQueryFallbackDialog by remember { mutableStateOf(false) }
-    var manualSongQuery by remember { mutableStateOf("") }
-
-    val speechSongLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { activityResult ->
-        if (activityResult.resultCode == Activity.RESULT_OK) {
-            val spoken = activityResult.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-            if (!spoken.isNullOrBlank()) {
-                voiceControlManager.executeSpokenSongQuery(spoken)
-            }
-        }
-    }
 
     val effectiveStatus = if (!hasMicPermission && !voiceState.isServiceRunning) {
         VoiceControlStatus.PERMISSION_REQUIRED

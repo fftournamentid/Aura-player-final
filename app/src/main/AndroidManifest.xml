@@ -57,9 +57,6 @@
         <receiver
             android:name=".hisab.HisabReminderReceiver"
             android:exported="false" />
-        <receiver
-            android:name=".hisab.HisabReminderReceiver"
-            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

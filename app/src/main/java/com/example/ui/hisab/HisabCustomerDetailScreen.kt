@@ -380,8 +380,9 @@ fun HisabCustomerDetailScreen(
                 ) {
                     itemsIndexed(transactions, key = { _, tx -> tx.id }) { _, tx ->
                         var txMenuOpen by remember { mutableStateOf(false) }
-                        val isReceived = tx.type == HisabTransactionEntity.TYPE_RECEIVED
-                        val accent = if (isReceived) EmeraldNeon else RoseNeon
+                        val isReceivableIncrease = HisabTransactionEntity.isReceivableIncrease(tx.type)
+                        val typeLabel = HisabTransactionEntity.displayLabel(tx.type)
+                        val accent = if (!isReceivableIncrease) EmeraldNeon else RoseNeon
 
                         AuraPremiumCard(
                             accentColor = accent,
@@ -396,9 +397,7 @@ fun HisabCustomerDetailScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = tx.description.ifBlank {
-                                            if (isReceived) "Payment Received" else "Payment Given"
-                                        },
+                                        text = tx.description.ifBlank { typeLabel },
                                         color = TextPrimary,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -415,13 +414,13 @@ fun HisabCustomerDetailScreen(
 
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        text = (if (isReceived) "+ " else "- ") + HisabLedgerCalculator.formatRupees(tx.amountPaise),
+                                        text = (if (!isReceivableIncrease) "+ " else "- ") + HisabLedgerCalculator.formatRupees(tx.amountPaise),
                                         color = accent,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = if (isReceived) "Received" else "Given",
+                                        text = typeLabel,
                                         color = accent.copy(alpha = 0.85f),
                                         fontSize = 10.sp
                                     )

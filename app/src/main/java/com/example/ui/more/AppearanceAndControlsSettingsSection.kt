@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BubbleChart
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -29,15 +31,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppTheme
+import com.example.util.AuraHaptics
 import com.example.data.preferences.AuraPreferencesManager
 import com.example.data.preferences.AuraUiSettings
 import com.example.data.preferences.BubbleSizeOption
@@ -61,8 +71,15 @@ fun AppearanceAndControlsSettingsSection(
     onOpenThemeChanger: () -> Unit,
     onRestoreHiddenBubble: () -> Unit
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
     val palette = LocalAuraPalette.current
     val currentThemePalette = AuraThemePalettes.paletteFor(uiSettings.selectedTheme)
+    var showResetBubbleConfirm by remember { mutableStateOf(false) }
+
+    fun fireHaptic() {
+        AuraHaptics.performSettingChanged(view, context, uiSettings.hapticFeedbackEnabled)
+    }
 
     // 1. ADVANCED THEME STUDIO CARD
     AuraSectionHeader(
@@ -170,7 +187,10 @@ fun AppearanceAndControlsSettingsSection(
             subtitle = "Visual-only light trace around section cards",
             checked = uiSettings.cursorEffectEnabled && !uiSettings.reducedMotion,
             enabled = !uiSettings.reducedMotion,
-            onCheckedChange = { preferences.setCursorEffectEnabled(it) },
+            onCheckedChange = {
+                preferences.setCursorEffectEnabled(it)
+                fireHaptic()
+            },
             testTag = "setting_cursor_enabled_switch"
         )
 
@@ -192,7 +212,10 @@ fun AppearanceAndControlsSettingsSection(
                     label = option.label,
                     selected = selected,
                     enabled = uiSettings.cursorEffectEnabled && !uiSettings.reducedMotion,
-                    onClick = { preferences.setCursorIntensity(option) },
+                    onClick = {
+                        preferences.setCursorIntensity(option)
+                        fireHaptic()
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("setting_cursor_intensity_${option.name.lowercase()}")
@@ -208,7 +231,10 @@ fun AppearanceAndControlsSettingsSection(
             title = "Reduced Motion",
             subtitle = "Pauses cursor trace, ambient waves & bubble pulse",
             checked = uiSettings.reducedMotion,
-            onCheckedChange = { preferences.setReducedMotion(it) },
+            onCheckedChange = {
+                preferences.setReducedMotion(it)
+                fireHaptic()
+            },
             testTag = "setting_reduced_motion_switch"
         )
     }
@@ -254,7 +280,10 @@ fun AppearanceAndControlsSettingsSection(
             title = "Enable Mini Player Bar",
             subtitle = "Show glass Mini Player at bottom of Music section",
             checked = uiSettings.miniPlayerEnabled,
-            onCheckedChange = { preferences.setMiniPlayerEnabled(it) },
+            onCheckedChange = {
+                preferences.setMiniPlayerEnabled(it)
+                fireHaptic()
+            },
             testTag = "setting_mini_player_switch"
         )
 
@@ -267,6 +296,7 @@ fun AppearanceAndControlsSettingsSection(
             onCheckedChange = {
                 preferences.setFloatingBubbleEnabled(it)
                 if (it) onRestoreHiddenBubble()
+                fireHaptic()
             },
             testTag = "setting_floating_bubble_switch"
         )
@@ -288,7 +318,10 @@ fun AppearanceAndControlsSettingsSection(
                     label = sizeOpt.label,
                     selected = uiSettings.floatingBubbleSize == sizeOpt,
                     enabled = uiSettings.floatingBubbleEnabled,
-                    onClick = { preferences.setFloatingBubbleSize(sizeOpt) },
+                    onClick = {
+                        preferences.setFloatingBubbleSize(sizeOpt)
+                        fireHaptic()
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("setting_bubble_size_${sizeOpt.name.lowercase()}")
@@ -303,17 +336,17 @@ fun AppearanceAndControlsSettingsSection(
             subtitle = "Animated waveform & neon pulse while playing",
             checked = uiSettings.floatingBubbleAnimationEnabled && !uiSettings.reducedMotion,
             enabled = uiSettings.floatingBubbleEnabled && !uiSettings.reducedMotion,
-            onCheckedChange = { preferences.setFloatingBubbleAnimationEnabled(it) },
+            onCheckedChange = {
+                preferences.setFloatingBubbleAnimationEnabled(it)
+                fireHaptic()
+            },
             testTag = "setting_bubble_anim_switch"
         )
 
         Spacer(modifier = Modifier.height(8.dp))
 
         OutlinedButton(
-            onClick = {
-                preferences.resetBubblePosition()
-                onRestoreHiddenBubble()
-            },
+            onClick = { showResetBubbleConfirm = true },
             border = BorderStroke(1.dp, palette.borderSubtle),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
@@ -325,6 +358,27 @@ fun AppearanceAndControlsSettingsSection(
             Spacer(modifier = Modifier.width(6.dp))
             Text("Reset & Show Floating Bubble", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
+    }
+
+    if (showResetBubbleConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetBubbleConfirm = false },
+            title = { Text("Reset Floating Bubble Position?") },
+            text = { Text("Move the Floating Music Bubble back to its default side position and make it visible?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        preferences.resetBubblePosition()
+                        onRestoreHiddenBubble()
+                        fireHaptic()
+                        showResetBubbleConfirm = false
+                    }
+                ) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetBubbleConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

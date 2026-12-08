@@ -171,16 +171,22 @@ fun HisabDashboardScreen(
         val monthAgo = now - 30L * 24L * 60L * 60L * 1000L
         transactions.filter { tx ->
             val cust = customersById[tx.customerId]
+            val typeLabel = HisabTransactionEntity.displayLabel(tx.type)
             val matchQuery = q.isEmpty() ||
                 (cust?.name?.contains(q, ignoreCase = true) == true) ||
                 (cust?.phone?.contains(q, ignoreCase = true) == true) ||
-                tx.description.contains(q, ignoreCase = true)
-            val matchDate = when (filterMode) {
+                tx.description.contains(q, ignoreCase = true) ||
+                typeLabel.contains(q, ignoreCase = true)
+            val matchFilter = when (filterMode) {
                 "today" -> tx.timestamp >= startOfToday
                 "month" -> tx.timestamp >= monthAgo
+                "tx_in" -> !HisabTransactionEntity.isReceivableIncrease(tx.type)
+                "tx_out" -> HisabTransactionEntity.isReceivableIncrease(tx.type)
+                "tx_adj" -> tx.type == HisabTransactionEntity.TYPE_ADJUSTMENT_ADD ||
+                    tx.type == HisabTransactionEntity.TYPE_ADJUSTMENT_SUB
                 else -> true
             }
-            matchQuery && matchDate
+            matchQuery && matchFilter
         }
     }
 
@@ -332,12 +338,16 @@ fun HisabDashboardScreen(
 
             // Filter Chips
             item(key = "hisab_filter_chips") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                val filterChips = if (activeView == "transactions") {
+                    listOf(
+                        "all" to "All Entries",
+                        "tx_in" to "Received / In",
+                        "tx_out" to "Given / Credit",
+                        "tx_adj" to "Adjustments",
+                        "today" to "Today",
+                        "month" to "30 Days"
+                    )
+                } else {
                     listOf(
                         "all" to "All",
                         "customer" to "Customers",
@@ -345,7 +355,15 @@ fun HisabDashboardScreen(
                         "pending" to "Pending",
                         "today" to "Today",
                         "month" to "30 Days"
-                    ).forEach { (id, label) ->
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    filterChips.forEach { (id, label) ->
                         val selected = filterMode == id
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -558,8 +576,9 @@ fun HisabDashboardScreen(
                     } else {
                         itemsIndexed(filteredTransactions.take(150), key = { _, tx -> tx.id }) { _, tx ->
                             val cust = customersById[tx.customerId]
-                            val isReceived = tx.type == HisabTransactionEntity.TYPE_RECEIVED
-                            val accent = if (isReceived) EmeraldNeon else RoseNeon
+                            val isReceivableIncrease = HisabTransactionEntity.isReceivableIncrease(tx.type)
+                            val typeLabel = HisabTransactionEntity.displayLabel(tx.type)
+                            val accent = if (!isReceivableIncrease) EmeraldNeon else RoseNeon
                             AuraPremiumCard(
                                 accentColor = accent,
                                 contentPadding = PaddingValues(12.dp),
@@ -598,13 +617,13 @@ fun HisabDashboardScreen(
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = (if (isReceived) "+ " else "- ") + HisabLedgerCalculator.formatRupees(tx.amountPaise),
+                                            text = (if (!isReceivableIncrease) "+ " else "- ") + HisabLedgerCalculator.formatRupees(tx.amountPaise),
                                             color = accent,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
-                                            text = if (isReceived) "Received" else "Given",
+                                            text = typeLabel,
                                             color = accent.copy(alpha = 0.85f),
                                             fontSize = 10.sp
                                         )

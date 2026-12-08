@@ -18,7 +18,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,11 +28,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
@@ -40,6 +45,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -52,9 +58,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,16 +71,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.example.ai.GeminiAssistantEngine
 import com.example.data.model.AppTheme
 import com.example.data.model.MediaItem
 import com.example.data.model.NoteItem
 import com.example.data.preferences.AuraPreferencesManager
 import com.example.data.preferences.NoteDraft
 import com.example.data.repository.AuraRepository
+import com.example.drive.AuraBackupManager
+import com.example.drive.GoogleDriveClient
 import com.example.hisab.HisabReminderReceiver
 import com.example.hisab.HisabReminderScheduler
 import com.example.player.AuraAudioPlayer
 import com.example.player.MediaPlaybackService
+import com.example.security.SecureCredentialStore
 import com.example.ui.components.AnimatedUiCursorOverlay
 import com.example.ui.components.FloatingMusicBubbleOverlay
 import com.example.ui.components.LocalUiTraceRegistry
@@ -79,17 +93,22 @@ import com.example.ui.components.MiniPlayer
 import com.example.ui.components.SidebarDrawer
 import com.example.ui.components.UiTraceRegistry
 import com.example.ui.hisab.HisabCustomerDetailScreen
+import com.example.ui.more.MoreDetailSection
 import com.example.ui.more.MoreScreen
 import com.example.ui.music.FullMusicPlayerDialog
 import com.example.ui.music.MusicScreen
 import com.example.ui.notebook.NoteEditorScreen
 import com.example.ui.notebook.NotebookHubScreen
+import com.example.ui.qr.QrGeneratorScreen
+import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.LocalAuraPalette
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.ThemeBackdrop
 import com.example.ui.vault.VaultScreen
 import com.example.ui.video.VideoPlayerDialog
 import com.example.ui.video.VideoScreen
+import com.example.util.AuraHaptics
 import com.example.util.DisplayRefreshRateHelper
 import com.example.util.MediaPermissions
 import com.example.util.RefreshRateStatus
@@ -101,13 +120,14 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val pendingNavEvent = MutableStateFlow<VoiceNavTarget?>(null)
+    private val pendingOpenDriveEvent = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val app = application as AuraApplication
-        handleIncomingIntent(intent, app.audioPlayer)
+        handleIncomingIntent(intent, app)
 
         val initialRefreshStatus = DisplayRefreshRateHelper.applyAdaptiveRefreshRate(
             activity = this,
@@ -119,6 +139,7 @@ class MainActivity : ComponentActivity() {
             var previewTheme by remember { mutableStateOf<AppTheme?>(null) }
             var refreshRateStatus by remember { mutableStateOf(initialRefreshStatus) }
             val externalNav by pendingNavEvent.collectAsState()
+            val openDriveFromOAuth by pendingOpenDriveEvent.collectAsState()
             val effectiveTheme = previewTheme ?: uiSettings.selectedTheme
 
             MyApplicationTheme(
@@ -130,10 +151,16 @@ class MainActivity : ComponentActivity() {
                     player = app.audioPlayer,
                     voiceControlManager = app.voiceControlManager,
                     preferences = app.preferences,
+                    googleDriveClient = app.googleDriveClient,
+                    backupManager = app.backupManager,
+                    geminiAssistantEngine = app.geminiAssistantEngine,
+                    credentialStore = app.credentialStore,
                     effectiveTheme = effectiveTheme,
                     refreshRateStatus = refreshRateStatus,
                     externalNavTarget = externalNav,
+                    openDriveFromOAuth = openDriveFromOAuth,
                     onConsumeExternalNav = { pendingNavEvent.value = null },
+                    onConsumeOpenDrive = { pendingOpenDriveEvent.value = false },
                     onHighRefreshRateChanged = { enabled ->
                         preferencesSetHighRefresh(app.preferences, enabled)
                         refreshRateStatus = DisplayRefreshRateHelper.applyAdaptiveRefreshRate(
@@ -154,11 +181,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val app = application as AuraApplication
-        handleIncomingIntent(intent, app.audioPlayer)
+        handleIncomingIntent(intent, app)
     }
 
-    private fun handleIncomingIntent(intent: Intent?, audioPlayer: AuraAudioPlayer) {
+    private fun handleIncomingIntent(intent: Intent?, app: AuraApplication) {
         if (intent == null) return
+
+        // Handle Google Drive OAuth 2.0 PKCE redirect URI: com.example:/oauth2redirect
+        val dataUri = intent.data
+        if (dataUri != null && dataUri.scheme == "com.example" && dataUri.path == "/oauth2redirect") {
+            pendingOpenDriveEvent.value = true
+            lifecycleScope.launch {
+                app.googleDriveClient.handleOAuthRedirect(dataUri)
+            }
+            return
+        }
+
+        val audioPlayer = app.audioPlayer
         if (intent.getBooleanExtra(MediaPlaybackService.EXTRA_OPEN_FULL_PLAYER, false)) {
             if (audioPlayer.state.value.currentTrack != null) {
                 audioPlayer.setFullPlayerOpen(true)
@@ -183,16 +222,23 @@ fun AuraMainApp(
     player: AuraAudioPlayer,
     voiceControlManager: VoiceControlManager,
     preferences: AuraPreferencesManager,
+    googleDriveClient: GoogleDriveClient,
+    backupManager: AuraBackupManager,
+    geminiAssistantEngine: GeminiAssistantEngine,
+    credentialStore: SecureCredentialStore,
     effectiveTheme: AppTheme,
     refreshRateStatus: RefreshRateStatus,
     externalNavTarget: VoiceNavTarget?,
+    openDriveFromOAuth: Boolean,
     onConsumeExternalNav: () -> Unit,
+    onConsumeOpenDrive: () -> Unit,
     onHighRefreshRateChanged: (Boolean) -> Unit,
     onPreviewThemeChanged: (AppTheme?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sharedPrefs = remember { context.getSharedPreferences(AuraPreferencesManager.PREFS_NAME, Context.MODE_PRIVATE) }
     val uiSettings by preferences.settings.collectAsState()
@@ -281,6 +327,7 @@ fun AuraMainApp(
                     permissionState = refreshed
                     hasMicPermission = MediaPermissions.hasRecordAudioPermission(context)
                     voiceControlManager.refreshStatus()
+                    googleDriveClient.refreshState()
                     if (gainedNewAccess) {
                         scope.launch { repository.scanDeviceMedia() }
                     }
@@ -302,6 +349,7 @@ fun AuraMainApp(
     // Independent Notebook Hub section: "notebook" (left) | "hisab" (right)
     var notebookHubSection by remember { mutableStateOf("notebook") }
     var subSectionCursorKey by remember { mutableStateOf("music:songs") }
+    var activeMoreDetailSection by remember { mutableStateOf<MoreDetailSection?>(null) }
 
     // Fullscreen Modals & Flows
     var playingVideoItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -309,6 +357,7 @@ fun AuraMainApp(
     var editingNote by remember { mutableStateOf<NoteItem?>(null) }
     var editingDraft by remember { mutableStateOf<NoteDraft?>(null) }
     var activeHisabCustomerId by remember { mutableStateOf<String?>(null) }
+    var isQrStudioOpen by remember { mutableStateOf(false) }
 
     // Floating bubble session hide toggle (hiding never stops playback!)
     var isBubbleHiddenByUser by remember { mutableStateOf(false) }
@@ -316,7 +365,20 @@ fun AuraMainApp(
     val allNotes by repository.allNotes.collectAsState(initial = emptyList())
     val playerState by player.state.collectAsState()
 
-    val isFullScreenOverlayOpen = isNoteEditorOpen || activeHisabCustomerId != null
+    val isMoreDetailOpen = currentTab == "more" && activeMoreDetailSection != null
+    val isFullScreenOverlayOpen = isNoteEditorOpen || activeHisabCustomerId != null || isQrStudioOpen || isMoreDetailOpen
+
+    // Open Google Drive screen automatically after OAuth browser redirect
+    LaunchedEffect(openDriveFromOAuth) {
+        if (openDriveFromOAuth) {
+            isQrStudioOpen = false
+            isNoteEditorOpen = false
+            activeHisabCustomerId = null
+            currentTab = "more"
+            activeMoreDetailSection = MoreDetailSection.GOOGLE_DRIVE
+            onConsumeOpenDrive()
+        }
+    }
 
     // Handle in-app Jarvis voice navigation ("Hey Jarvis, Open Notebook" / "Open My Hisab")
     LaunchedEffect(voiceControlManager) {
@@ -325,6 +387,8 @@ fun AuraMainApp(
             playingVideoItem = null
             isNoteEditorOpen = false
             activeHisabCustomerId = null
+            isQrStudioOpen = false
+            activeMoreDetailSection = null
             when (target) {
                 VoiceNavTarget.NOTEBOOK -> {
                     currentTab = "notebook"
@@ -347,6 +411,8 @@ fun AuraMainApp(
         playingVideoItem = null
         isNoteEditorOpen = false
         activeHisabCustomerId = null
+        isQrStudioOpen = false
+        activeMoreDetailSection = null
         when (target) {
             VoiceNavTarget.NOTEBOOK -> {
                 currentTab = "notebook"
@@ -379,10 +445,15 @@ fun AuraMainApp(
     }
 
     // Unified Section Key that triggers the Animated UI Cursor once per opened section
-    val effectiveSectionKey = remember(currentTab, musicSubTab, notebookHubSection, subSectionCursorKey, isNoteEditorOpen, activeHisabCustomerId) {
+    val effectiveSectionKey = remember(
+        currentTab, musicSubTab, notebookHubSection, subSectionCursorKey,
+        isNoteEditorOpen, activeHisabCustomerId, isQrStudioOpen, activeMoreDetailSection
+    ) {
         when {
+            isQrStudioOpen -> "qr:studio"
             isNoteEditorOpen -> "notebook:editor"
             activeHisabCustomerId != null -> "hisab:customer_detail"
+            activeMoreDetailSection != null -> "more:${activeMoreDetailSection?.name}"
             currentTab == "music" -> "music:$musicSubTab"
             currentTab == "notebook" -> "notebook:$notebookHubSection"
             subSectionCursorKey.startsWith("$currentTab:") -> subSectionCursorKey
@@ -391,8 +462,6 @@ fun AuraMainApp(
     }
 
     // Smart Player Presentation Logic:
-    // - Bottom Mini Player Bar inside main Music (Songs) view
-    // - Circular Draggable Floating Music Bubble across Video, Folders, Artists, Albums, Favorites, Vault, Notebook, My Hisab, Settings
     val isInMainMusicView = currentTab == "music" && musicSubTab == "songs" && !isFullScreenOverlayOpen
     val showBottomMiniPlayer = playerState.currentTrack != null &&
         !playerState.isFullPlayerOpen &&
@@ -406,7 +475,7 @@ fun AuraMainApp(
         uiSettings.floatingBubbleEnabled &&
         !isBubbleHiddenByUser
 
-    // System Back Handling (NoteEditorScreen & HisabCustomerDetailScreen handle their own BackHandler)
+    // System Back Handling (full-screen overlays handle their own BackHandler)
     BackHandler(
         enabled = !isFullScreenOverlayOpen && (playingVideoItem != null || playerState.isFullPlayerOpen || drawerState.isOpen || currentTab != "music")
     ) {
@@ -435,6 +504,7 @@ fun AuraMainApp(
                     SidebarDrawer(
                         player = player,
                         onNavigate = { tab ->
+                            activeMoreDetailSection = null
                             currentTab = tab
                             scope.launch { drawerState.close() }
                         },
@@ -479,7 +549,10 @@ fun AuraMainApp(
                                 ) {
                                     NavigationBarItem(
                                         selected = currentTab == "music",
-                                        onClick = { currentTab = "music" },
+                                        onClick = {
+                                            activeMoreDetailSection = null
+                                            currentTab = "music"
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.Default.MusicNote,
@@ -501,7 +574,10 @@ fun AuraMainApp(
 
                                     NavigationBarItem(
                                         selected = currentTab == "video",
-                                        onClick = { currentTab = "video" },
+                                        onClick = {
+                                            activeMoreDetailSection = null
+                                            currentTab = "video"
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.Default.Videocam,
@@ -523,7 +599,10 @@ fun AuraMainApp(
 
                                     NavigationBarItem(
                                         selected = currentTab == "notebook",
-                                        onClick = { currentTab = "notebook" },
+                                        onClick = {
+                                            activeMoreDetailSection = null
+                                            currentTab = "notebook"
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.Notes,
@@ -545,7 +624,10 @@ fun AuraMainApp(
 
                                     NavigationBarItem(
                                         selected = currentTab == "vault",
-                                        onClick = { currentTab = "vault" },
+                                        onClick = {
+                                            activeMoreDetailSection = null
+                                            currentTab = "vault"
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.Default.FolderSpecial,
@@ -567,7 +649,10 @@ fun AuraMainApp(
 
                                     NavigationBarItem(
                                         selected = currentTab == "more",
-                                        onClick = { currentTab = "more" },
+                                        onClick = {
+                                            activeMoreDetailSection = null
+                                            currentTab = "more"
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.Default.MoreHoriz,
@@ -594,7 +679,7 @@ fun AuraMainApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding)
+                            .padding(if (isMoreDetailOpen) androidx.compose.foundation.layout.PaddingValues(0.dp) else innerPadding)
                     ) {
                         when (currentTab) {
                             "music" -> {
@@ -612,7 +697,10 @@ fun AuraMainApp(
                                     },
                                     onOpenAppSettings = { MediaPermissions.openAppSettings(context) },
                                     onOpenSidebar = { scope.launch { drawerState.open() } },
-                                    onShareTrack = { currentTab = "more" }
+                                    onShareTrack = {
+                                        currentTab = "more"
+                                        activeMoreDetailSection = MoreDetailSection.P2P_TRANSFER
+                                    }
                                 )
                             }
                             "video" -> {
@@ -691,6 +779,12 @@ fun AuraMainApp(
                                     refreshRateStatus = refreshRateStatus,
                                     permissionState = permissionState,
                                     hasMicPermission = hasMicPermission,
+                                    googleDriveClient = googleDriveClient,
+                                    backupManager = backupManager,
+                                    geminiAssistantEngine = geminiAssistantEngine,
+                                    credentialStore = credentialStore,
+                                    activeDetailSection = activeMoreDetailSection,
+                                    onSelectDetailSection = { activeMoreDetailSection = it },
                                     onHighRefreshRateChanged = onHighRefreshRateChanged,
                                     onPreviewThemeChanged = onPreviewThemeChanged,
                                     onSelectTheme = { newTheme -> preferences.setTheme(newTheme) },
@@ -710,22 +804,58 @@ fun AuraMainApp(
                                     onRequestNotificationPermission = requestNotificationPermission,
                                     onOpenAppSettings = { MediaPermissions.openAppSettings(context) },
                                     onOpenSidebar = { scope.launch { drawerState.open() } },
+                                    onOpenQrStudio = { isQrStudioOpen = true },
                                     onNavigateToNotebook = {
+                                        activeMoreDetailSection = null
                                         currentTab = "notebook"
                                         notebookHubSection = "notebook"
                                     },
                                     onNavigateToMyHisab = {
+                                        activeMoreDetailSection = null
                                         currentTab = "notebook"
                                         notebookHubSection = "hisab"
                                     },
-                                    onNavigateToVideo = { currentTab = "video" }
+                                    onNavigateToVideo = {
+                                        activeMoreDetailSection = null
+                                        currentTab = "video"
+                                    }
                                 )
                             }
                         }
                     }
                 }
 
-                // Draggable Floating Music Bubble (shown smoothly across Video, Folders, Artists, Albums, Favorites, Vault, Notes, My Hisab, Settings)
+                // Permanent Fixed Top-Right QR Code Generator Shortcut (visible across all main sections)
+                if (!isFullScreenOverlayOpen && !playerState.isFullPlayerOpen && playingVideoItem == null) {
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = SurfaceElevated.copy(alpha = 0.94f),
+                        border = BorderStroke(1.2.dp, CyanNeon.copy(alpha = 0.72f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 12.dp, end = 12.dp)
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .clickable {
+                                AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
+                                isQrStudioOpen = true
+                            }
+                            .testTag("fixed_qr_shortcut_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.QrCode2,
+                                contentDescription = "Open QR Code Studio",
+                                tint = CyanNeon,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Draggable Floating Music Bubble
                 AnimatedVisibility(
                     visible = showFloatingBubble,
                     enter = scaleIn(initialScale = 0.65f) + fadeIn(),
@@ -742,6 +872,18 @@ fun AuraMainApp(
                             preferences.saveBubblePosition(xFrac, yFrac)
                         },
                         onHideBubble = { isBubbleHiddenByUser = true }
+                    )
+                }
+
+                // Full-Screen QR Code Generator & Scanner Overlay
+                AnimatedVisibility(
+                    visible = isQrStudioOpen,
+                    enter = slideInVertically(initialOffsetY = { it }),
+                    exit = slideOutVertically(targetOffsetY = { it })
+                ) {
+                    QrGeneratorScreen(
+                        hapticEnabled = uiSettings.hapticFeedbackEnabled,
+                        onClose = { isQrStudioOpen = false }
                     )
                 }
 
@@ -809,7 +951,7 @@ fun AuraMainApp(
                 // Futuristic Real-Position Animated UI-Drawing Cursor Overlay (Visual-Only, Never Blocks Touch)
                 AnimatedUiCursorOverlay(
                     sectionTriggerKey = effectiveSectionKey,
-                    enabled = uiSettings.cursorEffectEnabled && isAppResumed && !playerState.isFullPlayerOpen && playingVideoItem == null,
+                    enabled = uiSettings.cursorEffectEnabled && isAppResumed && !playerState.isFullPlayerOpen && playingVideoItem == null && !isQrStudioOpen,
                     intensity = uiSettings.cursorIntensity,
                     reducedMotion = uiSettings.reducedMotion
                 )

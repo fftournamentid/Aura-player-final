@@ -427,8 +427,6 @@ class SherpaOfflineKwsEngine(
         private const val TAIL_RING_SAMPLES = 3_200 // 200ms in-RAM rolling tail (12.8 KB)
         private const val SILENCE_RMS_THRESHOLD = 0.0025
         private const val SILENCE_RESET_CHUNKS = 15 // ~1.5s continuous silence -> idle CPU gating
-        private const val SILENCE_RMS_THRESHOLD = 0.0025
-        private const val SILENCE_RESET_CHUNKS = 15 // ~1.5s continuous silence -> idle CPU gating
 
         const val MODEL_ASSET_DIR = "sherpa-onnx-kws"
         const val ENCODER_FILE = "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"

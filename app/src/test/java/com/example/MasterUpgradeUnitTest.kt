@@ -1,9 +1,12 @@
 package com.example
 
+import com.example.ai.AssistantIntent
+import com.example.ai.GeminiAssistantEngine
 import com.example.data.model.HisabCustomerEntity
 import com.example.data.model.HisabTransactionEntity
 import com.example.data.model.MediaItem
 import com.example.hisab.HisabLedgerCalculator
+import com.example.qr.QrCodeEngine
 import com.example.util.DisplayModeInfo
 import com.example.util.DisplayRefreshRateHelper
 import com.example.voice.GateDecision
@@ -218,5 +221,126 @@ class MasterUpgradeUnitTest {
         val pickPowerSaver = DisplayRefreshRateHelper.selectBestMode(modes60And90And120, 1080, 2400, enableHighRefreshRate = false)
         assertEquals(1, pickPowerSaver?.modeId)
         assertEquals(60f, pickPowerSaver?.refreshRateHz ?: 0f, 0.01f)
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Extended My Hisaab Transaction Types (Credit, Debit, Payment, Adjustments)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun ledgerSupportsAllExtendedTransactionTypesAccurately() {
+        val customer = HisabCustomerEntity(
+            id = "c_ext",
+            name = "Mahesh Store",
+            phone = "9811122233",
+            normalizedPhone = "9811122233",
+            openingBalancePaise = 0L
+        )
+        val txs = listOf(
+            // Credit (+₹1,000 receivable)
+            HisabTransactionEntity(id = "e1", customerId = "c_ext", type = HisabTransactionEntity.TYPE_CREDIT, amountPaise = 100000L, timestamp = 1000L),
+            // Adjustment Add (+₹200 receivable)
+            HisabTransactionEntity(id = "e2", customerId = "c_ext", type = HisabTransactionEntity.TYPE_ADJUSTMENT_ADD, amountPaise = 20000L, timestamp = 2000L),
+            // Payment (-₹400 receivable)
+            HisabTransactionEntity(id = "e3", customerId = "c_ext", type = HisabTransactionEntity.TYPE_PAYMENT, amountPaise = 40000L, timestamp = 3000L),
+            // Debit (-₹150 receivable)
+            HisabTransactionEntity(id = "e4", customerId = "c_ext", type = HisabTransactionEntity.TYPE_DEBIT, amountPaise = 15000L, timestamp = 4000L),
+            // Adjustment Sub (-₹50 receivable)
+            HisabTransactionEntity(id = "e5", customerId = "c_ext", type = HisabTransactionEntity.TYPE_ADJUSTMENT_SUB, amountPaise = 5000L, timestamp = 5000L)
+        )
+        val summary = HisabLedgerCalculator.computeCustomerSummary(customer, txs)
+        assertEquals(120000L, summary.totalGivenPaise)
+        assertEquals(60000L, summary.totalReceivedPaise)
+        assertEquals(60000L, summary.netBalancePaise) // ₹600 remaining receivable
+        assertEquals("Credit", HisabTransactionEntity.displayLabel(HisabTransactionEntity.TYPE_CREDIT))
+        assertEquals("Balance Adjustment (+)", HisabTransactionEntity.displayLabel(HisabTransactionEntity.TYPE_ADJUSTMENT_ADD))
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. QR Code Payload Builder Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun qrCodeEngineBuildsValidPayloadsForAllSupportedTypes() {
+        assertEquals("Hello Aura", QrCodeEngine.buildTextPayload("  Hello Aura  "))
+        assertEquals("https://example.com", QrCodeEngine.buildUrlPayload("example.com"))
+        assertEquals("http://local.dev", QrCodeEngine.buildUrlPayload("http://local.dev"))
+        assertEquals("tel:+919876543210", QrCodeEngine.buildPhonePayload("+91 98765 43210"))
+        assertEquals(
+            "WIFI:T:WPA;S:Home\\;Net;P:pass\\:123;;",
+            QrCodeEngine.buildWifiPayload(ssid = "Home;Net", password = "pass:123", encryption = "WPA", hidden = false)
+        )
+        assertEquals(
+            "WIFI:T:nopass;S:GuestNet;P:;H:true;;",
+            QrCodeEngine.buildWifiPayload(ssid = "GuestNet", password = "ignored", encryption = "NONE", hidden = true)
+        )
+        val vcard = QrCodeEngine.buildContactPayload(
+            fullName = "Aarav Sharma",
+            phone = "+919876543210",
+            email = "aarav@example.com",
+            organization = "Aura Works"
+        )
+        assertTrue(vcard.startsWith("BEGIN:VCARD"))
+        assertTrue(vcard.contains("FN:Aarav Sharma"))
+        assertTrue(vcard.contains("TEL;TYPE=CELL:+919876543210"))
+        assertTrue(vcard.endsWith("END:VCARD"))
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Gemini / Local Offline Assistant Command Parser & Financial Safety Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun assistantLocalParserHandlesMusicNotesAccountingAndSafetyChecks() {
+        assertEquals(AssistantIntent.PauseMusic, GeminiAssistantEngine.parseLocally("pause music"))
+        assertEquals(AssistantIntent.NextSong, GeminiAssistantEngine.parseLocally("next song"))
+        assertEquals(AssistantIntent.AddCurrentToFavorites, GeminiAssistantEngine.parseLocally("Add song to favorites"))
+        assertEquals(AssistantIntent.OpenNotebook, GeminiAssistantEngine.parseLocally("Open Notebook"))
+        assertEquals(AssistantIntent.OpenMyHisab, GeminiAssistantEngine.parseLocally("Open My Hisab"))
+        assertEquals(AssistantIntent.QueryTotalReceivable, GeminiAssistantEngine.parseLocally("How much money do I have to receive?"))
+        assertEquals(AssistantIntent.QueryTotalPayable, GeminiAssistantEngine.parseLocally("How much do I have to pay?"))
+
+        val playIntent = GeminiAssistantEngine.parseLocally("Play Kesariya")
+        assertTrue(playIntent is AssistantIntent.PlaySong && playIntent.query == "Kesariya")
+
+        val noteIntent = GeminiAssistantEngine.parseLocally("Create note Groceries: Milk and Bread")
+        assertTrue(noteIntent is AssistantIntent.CreateNote && noteIntent.title == "Groceries" && noteIntent.content == "Milk and Bread")
+
+        val balIntent = GeminiAssistantEngine.parseLocally("Show Ramesh balance")
+        assertTrue(balIntent is AssistantIntent.QueryCustomerBalance && balIntent.customerName == "Ramesh")
+
+        val receivedIntent = GeminiAssistantEngine.parseLocally("Received 500 from Ramesh for milk")
+        assertTrue(
+            receivedIntent is AssistantIntent.RecordTransactionRequest &&
+                receivedIntent.customerName == "Ramesh" &&
+                receivedIntent.amountPaise == 50000L &&
+                receivedIntent.type == HisabTransactionEntity.TYPE_RECEIVED &&
+                receivedIntent.description == "milk"
+        )
+
+        val givenIntent = GeminiAssistantEngine.parseLocally("Given 1250.50 to Suresh")
+        assertTrue(
+            givenIntent is AssistantIntent.RecordTransactionRequest &&
+                givenIntent.customerName == "Suresh" &&
+                givenIntent.amountPaise == 125050L &&
+                givenIntent.type == HisabTransactionEntity.TYPE_GIVEN
+        )
+
+        // Ambiguous financial commands MUST ask for clarification instead of guessing
+        val ambiguous = GeminiAssistantEngine.parseLocally("received some money from Ramesh")
+        assertTrue(ambiguous is AssistantIntent.ClarificationNeeded)
+    }
+
+    @Test
+    fun assistantCustomerMatcherRejectsAmbiguousPartialNames() {
+        val customers = listOf(
+            HisabCustomerEntity(id = "1", name = "Ramesh Kumar", phone = "9000000001", normalizedPhone = "9000000001"),
+            HisabCustomerEntity(id = "2", name = "Ramesh Patel", phone = "9000000002", normalizedPhone = "9000000002"),
+            HisabCustomerEntity(id = "3", name = "Suresh Traders", phone = "9000000003", normalizedPhone = "9000000003")
+        )
+        assertEquals("3", GeminiAssistantEngine.findMatchingCustomer("Suresh", customers)?.id)
+        assertEquals("1", GeminiAssistantEngine.findMatchingCustomer("ramesh kumar", customers)?.id)
+        // Ambiguous partial match ("Ramesh" matches two customers) must return null
+        assertNull(GeminiAssistantEngine.findMatchingCustomer("Ramesh", customers))
     }
 }
