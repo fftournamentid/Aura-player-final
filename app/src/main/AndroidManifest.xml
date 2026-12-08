@@ -37,6 +37,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="com.example"
+                    android:path="/oauth2redirect" />
+            </intent-filter>
         </activity>
         <service
             android:name=".voice.VoiceControlService"
@@ -46,6 +54,12 @@
             android:name=".player.MediaPlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <receiver
+            android:name=".hisab.HisabReminderReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".hisab.HisabReminderReceiver"
+            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

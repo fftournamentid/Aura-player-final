@@ -1,5 +1,10 @@
 package com.example.ui.more
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,23 +27,30 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +86,38 @@ fun VoiceControlSettingsSection(
     onOpenAppSettings: () -> Unit
 ) {
     val voiceState by voiceControlManager.uiState.collectAsState()
+    var showSongQueryFallbackDialog by remember { mutableStateOf(false) }
+    var manualSongQuery by remember { mutableStateOf("") }
+
+    val speechSongLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            val spoken = activityResult.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                voiceControlManager.executeSpokenSongQuery(spoken)
+            }
+        }
+    }
+    var showSongQueryFallbackDialog by remember { mutableStateOf(false) }
+    var manualSongQuery by remember { mutableStateOf("") }
+
+    val speechSongLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            val spoken = activityResult.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                voiceControlManager.executeSpokenSongQuery(spoken)
+            }
+        }
+    }
 
     val effectiveStatus = if (!hasMicPermission && !voiceState.isServiceRunning) {
         VoiceControlStatus.PERMISSION_REQUIRED
@@ -421,20 +465,59 @@ fun VoiceControlSettingsSection(
             }
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Play Song by Name (Offline-preferred speech recognizer + instant text fallback)
+        OutlinedButton(
+            onClick = {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a song title (e.g. Play Kesariya)")
+                }
+                try {
+                    speechSongLauncher.launch(intent)
+                } catch (_: Exception) {
+                    manualSongQuery = ""
+                    showSongQueryFallbackDialog = true
+                }
+            },
+            border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("voice_play_song_by_name_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.MusicNote,
+                contentDescription = null,
+                tint = CyanBright,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Say \"Play [Song Name]\" (Fuzzy Local Match)",
+                color = CyanBright,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
         Spacer(modifier = Modifier.height(14.dp))
         HorizontalDivider(color = BorderSubtle.copy(alpha = 0.7f))
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Supported Commands List
+        // Supported Commands List (English + Hindi Offline KWS)
         Text(
-            text = "Supported Offline Commands (English)",
+            text = "Supported Offline Commands (English & Hindi)",
             color = TextPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "Always say \"Hey Jarvis\" first, then speak one command within 5 seconds.",
+            text = "Always say \"Hey Jarvis\" first, then speak an English or Hindi command within 5 seconds.",
             color = CyanBright,
             fontSize = 11.sp
         )
@@ -452,13 +535,19 @@ fun VoiceControlSettingsSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "\"${cmd.examplePhrase}\"",
-                        color = CyanBright,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "\"${cmd.examplePhrase}\"",
+                            color = CyanBright,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Hindi: \"${cmd.hindiPhrase}\"",
+                            color = VioletNeon,
+                            fontSize = 10.sp
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = cmd.actionDescription,
@@ -471,7 +560,7 @@ fun VoiceControlSettingsSection(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Honest Android Background / OEM Limitation Note
+        // Honest Android 14+ / OEM Background & Force-Stop Limitation Note
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -491,11 +580,53 @@ fun VoiceControlSettingsSection(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Background note: While enabled, Android displays a persistent notification with a \"Stop Voice Control\" button. Force-stopping Aura Player or aggressive OEM battery savers will stop listening until you re-enable it inside the app.",
+                text = "Android background & battery note: Jarvis uses an Android 14+ foreground microphone service with RMS silence gating and a partial wake lock while active. Android shows a persistent notification with a Stop button. For reliable screen-off listening on MIUI/ColorOS/OneUI, set Aura Player battery mode to Unrestricted in App Settings. If you Force Stop Aura Player, Android permanently terminates all listeners until you open the app and tap Enable again.",
                 color = TextSecondary,
                 fontSize = 10.sp,
                 lineHeight = 14.sp
             )
         }
+    }
+
+    if (showSongQueryFallbackDialog) {
+        AlertDialog(
+            onDismissRequest = { showSongQueryFallbackDialog = false },
+            title = { Text("Play Song by Name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "On-device speech recognizer is unavailable on this device. Enter part of a song or artist name to fuzzy-match and play immediately:",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = manualSongQuery,
+                        onValueChange = { manualSongQuery = it },
+                        label = { Text("Song or Artist Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("voice_manual_song_query_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (manualSongQuery.isNotBlank()) {
+                            voiceControlManager.executeSpokenSongQuery(manualSongQuery)
+                        }
+                        showSongQueryFallbackDialog = false
+                    }
+                ) {
+                    Text("Find & Play")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSongQueryFallbackDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

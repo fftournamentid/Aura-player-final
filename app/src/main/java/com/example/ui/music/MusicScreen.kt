@@ -35,9 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -54,6 +57,8 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -83,13 +88,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CustomLabelEntity
 import com.example.data.model.MediaItem
+import com.example.data.model.PlaylistEntity
 import com.example.data.repository.AuraRepository
 import com.example.player.AuraAudioPlayer
+import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AuraAccentStrip
 import com.example.ui.components.AuraEmptyStateCard
 import com.example.ui.components.AuraPremiumCard
 import com.example.ui.components.AuraStatBadge
+import com.example.ui.components.CreateOrEditPlaylistDialog
+import com.example.ui.components.EditCustomLabelDialog
+import com.example.ui.components.GroupDetailsDialog
 import com.example.ui.components.MediaDeleteChoiceDialog
 import com.example.ui.components.MediaPermissionBannerCard
 import com.example.ui.components.auraAccentForIndex
@@ -135,6 +146,10 @@ fun MusicScreen(
     val scope = rememberCoroutineScope()
     val allAudio by repository.audioTracks.collectAsState(initial = emptyList())
     val favoriteAudio by repository.favoriteAudioTracks.collectAsState(initial = emptyList())
+    val playlists by repository.allPlaylists.collectAsState(initial = emptyList())
+    val playlistTrackRefs by repository.allPlaylistTracks.collectAsState(initial = emptyList())
+    val customLabelsList by repository.allCustomLabels.collectAsState(initial = emptyList())
+    val customLabels = remember(customLabelsList) { customLabelsList.associateBy { it.targetKey } }
     val scanStatus by repository.scanStatus.collectAsState()
     val playerState by player.state.collectAsState()
 
@@ -147,7 +162,16 @@ fun MusicScreen(
     var infoTargetTrack by remember { mutableStateOf<MediaItem?>(null) }
     var deleteTargetTrack by remember { mutableStateOf<MediaItem?>(null) }
     var pendingConsentDelete by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
+    var editLabelTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // targetKey, entityType, originalTitle
+    var groupDetailsTarget by remember { mutableStateOf<Pair<String, List<Pair<String, String>>>?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<MediaItem?>(null) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var editTargetPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var deleteTargetPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
     var musicToast by remember { mutableStateOf<String?>(null) }
+
+    fun displayTitle(targetKey: String, original: String): String =
+        customLabels[targetKey]?.customTitle?.takeIf { it.isNotBlank() } ?: original
 
     fun showToast(message: String) {
         musicToast = message
@@ -189,16 +213,22 @@ fun MusicScreen(
             .entries.sortedBy { it.key.lowercase() }
     }
 
-    val baseTrackSource = remember(activeSubTab, groupFilter, allAudio, favoriteAudio) {
+    val baseTrackSource = remember(activeSubTab, groupFilter, allAudio, favoriteAudio, playlistTrackRefs) {
         when {
             groupFilter != null -> {
                 val filter = groupFilter!!
-                allAudio.filter { item ->
-                    when (filter.kind) {
-                        "folder" -> item.folder.ifBlank { "Music" } == filter.value
-                        "artist" -> (item.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist") == filter.value
-                        "album" -> (item.album?.takeIf { it.isNotBlank() } ?: "Unknown Album") == filter.value
-                        else -> true
+                when (filter.kind) {
+                    "playlist" -> {
+                        val ids = playlistTrackRefs.filter { it.playlistId == filter.value }.map { it.mediaId }.toSet()
+                        allAudio.filter { it.id in ids }
+                    }
+                    else -> allAudio.filter { item ->
+                        when (filter.kind) {
+                            "folder" -> item.folder.ifBlank { "Music" } == filter.value
+                            "artist" -> (item.artist?.takeIf { a -> a.isNotBlank() } ?: "Unknown Artist") == filter.value
+                            "album" -> (item.album?.takeIf { a -> a.isNotBlank() } ?: "Unknown Album") == filter.value
+                            else -> true
+                        }
                     }
                 }
             }
@@ -365,6 +395,7 @@ fun MusicScreen(
                 val tabs = listOf(
                     Triple("songs", "Songs (${allAudio.size})", CyanNeon),
                     Triple("favorites", "Favorites (${favoriteAudio.size})", RoseNeon),
+                    Triple("playlists", "Playlists (${playlists.size})", EmeraldNeon),
                     Triple("folders", "Folders (${foldersMap.size})", BlueNeon),
                     Triple("artists", "Artists (${artistsMap.size})", VioletNeon),
                     Triple("albums", "Albums (${albumsMap.size})", CyanBright)
@@ -436,8 +467,15 @@ fun MusicScreen(
                                 )
                             }
                             Column {
+                                val resolvedHeader = when (filter.kind) {
+                                    "playlist" -> playlists.firstOrNull { it.id == filter.value }?.name ?: "Playlist"
+                                    "folder" -> displayTitle("folder:${filter.value}", filter.value)
+                                    "artist" -> displayTitle("artist:${filter.value}", filter.value)
+                                    "album" -> displayTitle("album:${filter.value}", filter.value)
+                                    else -> filter.value
+                                }
                                 Text(
-                                    text = filter.value,
+                                    text = resolvedHeader,
                                     color = TextPrimary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
@@ -690,9 +728,10 @@ fun MusicScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
 
                                         // Clean Song Metadata
+                                        val shownTitle = displayTitle("media:${track.id}", track.name)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = track.name,
+                                                text = shownTitle,
                                                 color = if (isCurrent) CyanBright else TextPrimary,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -854,6 +893,74 @@ fun MusicScreen(
                                                     }
                                                 )
                                                 DropdownMenuItem(
+                                                    text = { Text("Edit Display Title", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.Edit, contentDescription = null, tint = CyanNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        editLabelTarget = Triple("media:${track.id}", "Song", track.name)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Add to Playlist", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.PlaylistAdd, contentDescription = null, tint = EmeraldNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        addToPlaylistTrack = track
+                                                    }
+                                                )
+                                                if (groupFilter?.kind == "playlist") {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Remove from Playlist", color = RoseNeon) },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.Close, contentDescription = null, tint = RoseNeon)
+                                                        },
+                                                        onClick = {
+                                                            isMenuOpen = false
+                                                            val plId = groupFilter?.value ?: return@DropdownMenuItem
+                                                            scope.launch { repository.removeTrackFromPlaylist(plId, track.id) }
+                                                            showToast("Removed from playlist")
+                                                        }
+                                                    )
+                                                }
+                                                DropdownMenuItem(
+                                                    text = { Text("Edit Display Title", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.Edit, contentDescription = null, tint = CyanNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        editLabelTarget = Triple("media:${track.id}", "Song", track.name)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Add to Playlist", color = TextPrimary) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.PlaylistAdd, contentDescription = null, tint = EmeraldNeon)
+                                                    },
+                                                    onClick = {
+                                                        isMenuOpen = false
+                                                        addToPlaylistTrack = track
+                                                    }
+                                                )
+                                                if (groupFilter?.kind == "playlist") {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Remove from Playlist", color = RoseNeon) },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.Close, contentDescription = null, tint = RoseNeon)
+                                                        },
+                                                        onClick = {
+                                                            isMenuOpen = false
+                                                            val plId = groupFilter?.value ?: return@DropdownMenuItem
+                                                            scope.launch { repository.removeTrackFromPlaylist(plId, track.id) }
+                                                            showToast("Removed from playlist")
+                                                        }
+                                                    )
+                                                }
+                                                DropdownMenuItem(
                                                     text = { Text("Share / P2P Transfer", color = TextPrimary) },
                                                     leadingIcon = {
                                                         Icon(Icons.Default.Share, contentDescription = null, tint = EmeraldNeon)
@@ -874,6 +981,137 @@ fun MusicScreen(
                                                     }
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================================================================
+            // VIEW 1B: PLAYLISTS (CREATE, EDIT, RENAME, DELETE)
+            // ==================================================================
+            if (activeSubTab == "playlists" && groupFilter == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Button(
+                        onClick = { showCreatePlaylistDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldNeon, contentColor = ObsidianBg),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("music_create_playlist_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("New Playlist", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (playlists.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AuraEmptyStateCard(
+                            icon = Icons.AutoMirrored.Filled.QueueMusic,
+                            title = "No Playlists Yet",
+                            subtitle = "Create custom playlists and add songs from any track's three-dot menu.",
+                            accentColor = EmeraldNeon,
+                            actionLabel = "Create Playlist",
+                            onAction = { showCreatePlaylistDialog = true }
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 120.dp)
+                    ) {
+                        itemsIndexed(playlists, key = { _, pl -> pl.id }) { index, playlist ->
+                            val accent = auraAccentForIndex(index)
+                            val count = playlistTrackRefs.count { it.playlistId == playlist.id }
+                            var plMenuOpen by remember { mutableStateOf(false) }
+
+                            AuraPremiumCard(
+                                accentColor = accent,
+                                showBottomAccentStrip = true,
+                                contentPadding = PaddingValues(12.dp),
+                                onClick = { groupFilter = MusicGroupFilter("playlist", playlist.id) },
+                                modifier = Modifier.testTag("playlist_card_${playlist.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        AuraAccentStrip(color = accent, height = 38.dp)
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = playlist.name,
+                                                color = TextPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (playlist.description.isNotBlank()) {
+                                                    "$count songs • ${playlist.description}"
+                                                } else {
+                                                    if (count == 1) "1 song" else "$count songs"
+                                                },
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Box {
+                                        IconButton(onClick = { plMenuOpen = true }, modifier = Modifier.size(40.dp)) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "Playlist options", tint = TextSecondary)
+                                        }
+                                        DropdownMenu(
+                                            expanded = plMenuOpen,
+                                            onDismissRequest = { plMenuOpen = false },
+                                            modifier = Modifier.background(SurfaceElevated)
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Edit / Rename Playlist", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = CyanNeon) },
+                                                onClick = {
+                                                    plMenuOpen = false
+                                                    editTargetPlaylist = playlist
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Playlist Details", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Info, null, tint = BlueNeon) },
+                                                onClick = {
+                                                    plMenuOpen = false
+                                                    groupDetailsTarget = "Playlist Details" to listOf(
+                                                        "Name" to playlist.name,
+                                                        "Songs" to "$count",
+                                                        "Description" to playlist.description.ifBlank { "None" }
+                                                    )
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Delete Playlist", color = RoseNeon) },
+                                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = RoseNeon) },
+                                                onClick = {
+                                                    plMenuOpen = false
+                                                    deleteTargetPlaylist = playlist
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -910,10 +1148,14 @@ fun MusicScreen(
                         itemsIndexed(foldersMap, key = { _, e -> e.key }) { index, entry ->
                             val accent = auraAccentForIndex(index)
                             val totalBytes = entry.value.sumOf { it.size }
+                            val labelKey = "folder:${entry.key}"
+                            val shownName = displayTitle(labelKey, entry.key)
+                            var folderMenuOpen by remember { mutableStateOf(false) }
+
                             AuraPremiumCard(
                                 accentColor = accent,
                                 showBottomAccentStrip = true,
-                                contentPadding = PaddingValues(14.dp),
+                                contentPadding = PaddingValues(12.dp),
                                 onClick = { groupFilter = MusicGroupFilter("folder", entry.key) }
                             ) {
                                 Row(
@@ -939,7 +1181,7 @@ fun MusicScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = entry.key,
+                                                text = shownName,
                                                 color = TextPrimary,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -954,7 +1196,46 @@ fun MusicScreen(
                                             )
                                         }
                                     }
-                                    AuraStatBadge(text = "Open", accentColor = accent)
+                                    Box {
+                                        IconButton(onClick = { folderMenuOpen = true }, modifier = Modifier.size(40.dp)) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "Folder options", tint = TextSecondary)
+                                        }
+                                        DropdownMenu(
+                                            expanded = folderMenuOpen,
+                                            onDismissRequest = { folderMenuOpen = false },
+                                            modifier = Modifier.background(SurfaceElevated)
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Play All", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.PlayArrow, null, tint = EmeraldNeon) },
+                                                onClick = {
+                                                    folderMenuOpen = false
+                                                    if (entry.value.isNotEmpty()) player.playTrack(entry.value[0], entry.value)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Edit Folder Label", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = CyanNeon) },
+                                                onClick = {
+                                                    folderMenuOpen = false
+                                                    editLabelTarget = Triple(labelKey, "Folder", entry.key)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Folder Details", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Info, null, tint = BlueNeon) },
+                                                onClick = {
+                                                    folderMenuOpen = false
+                                                    groupDetailsTarget = "Folder Details" to listOf(
+                                                        "Original Folder" to entry.key,
+                                                        "Display Label" to shownName,
+                                                        "Total Songs" to "${entry.value.size}",
+                                                        "Total Size" to formatMediaSize(totalBytes)
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -988,9 +1269,13 @@ fun MusicScreen(
                     ) {
                         itemsIndexed(artistsMap, key = { _, e -> e.key }) { index, entry ->
                             val accent = auraAccentForIndex(index + 2)
+                            val labelKey = "artist:${entry.key}"
+                            val shownName = displayTitle(labelKey, entry.key)
+                            var artistMenuOpen by remember { mutableStateOf(false) }
+
                             AuraPremiumCard(
                                 accentColor = accent,
-                                contentPadding = PaddingValues(14.dp),
+                                contentPadding = PaddingValues(12.dp),
                                 onClick = { groupFilter = MusicGroupFilter("artist", entry.key) }
                             ) {
                                 Row(
@@ -1015,7 +1300,7 @@ fun MusicScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = entry.key,
+                                                text = shownName,
                                                 color = TextPrimary,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -1029,7 +1314,45 @@ fun MusicScreen(
                                             )
                                         }
                                     }
-                                    AuraStatBadge(text = "${entry.value.size}", accentColor = accent)
+                                    Box {
+                                        IconButton(onClick = { artistMenuOpen = true }, modifier = Modifier.size(40.dp)) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "Artist options", tint = TextSecondary)
+                                        }
+                                        DropdownMenu(
+                                            expanded = artistMenuOpen,
+                                            onDismissRequest = { artistMenuOpen = false },
+                                            modifier = Modifier.background(SurfaceElevated)
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Play All", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.PlayArrow, null, tint = EmeraldNeon) },
+                                                onClick = {
+                                                    artistMenuOpen = false
+                                                    if (entry.value.isNotEmpty()) player.playTrack(entry.value[0], entry.value)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Edit Artist Label", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = CyanNeon) },
+                                                onClick = {
+                                                    artistMenuOpen = false
+                                                    editLabelTarget = Triple(labelKey, "Artist", entry.key)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Artist Details", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Info, null, tint = BlueNeon) },
+                                                onClick = {
+                                                    artistMenuOpen = false
+                                                    groupDetailsTarget = "Artist Details" to listOf(
+                                                        "Metadata Artist" to entry.key,
+                                                        "Display Name" to shownName,
+                                                        "Total Tracks" to "${entry.value.size}"
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1065,6 +1388,10 @@ fun MusicScreen(
                     ) {
                         itemsIndexed(albumsMap, key = { _, e -> e.key }) { index, entry ->
                             val accent = auraAccentForIndex(index)
+                            val labelKey = "album:${entry.key}"
+                            val shownName = displayTitle(labelKey, entry.key)
+                            var albumMenuOpen by remember { mutableStateOf(false) }
+
                             AuraPremiumCard(
                                 accentColor = accent,
                                 showBottomAccentStrip = true,
@@ -1074,7 +1401,7 @@ fun MusicScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(98.dp)
+                                        .height(92.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(
                                             Brush.linearGradient(
@@ -1086,22 +1413,69 @@ fun MusicScreen(
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Album, null, tint = accent, modifier = Modifier.size(38.dp))
+                                    Icon(Icons.Default.Album, null, tint = accent, modifier = Modifier.size(36.dp))
                                 }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = entry.key,
-                                    color = TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (entry.value.size == 1) "1 track" else "${entry.value.size} tracks",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = shownName,
+                                            color = TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (entry.value.size == 1) "1 track" else "${entry.value.size} tracks",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Box {
+                                        IconButton(onClick = { albumMenuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "Album options", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                        DropdownMenu(
+                                            expanded = albumMenuOpen,
+                                            onDismissRequest = { albumMenuOpen = false },
+                                            modifier = Modifier.background(SurfaceElevated)
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Play Album", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.PlayArrow, null, tint = EmeraldNeon) },
+                                                onClick = {
+                                                    albumMenuOpen = false
+                                                    if (entry.value.isNotEmpty()) player.playTrack(entry.value[0], entry.value)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Edit Album Label", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = CyanNeon) },
+                                                onClick = {
+                                                    albumMenuOpen = false
+                                                    editLabelTarget = Triple(labelKey, "Album", entry.key)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Album Details", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Info, null, tint = BlueNeon) },
+                                                onClick = {
+                                                    albumMenuOpen = false
+                                                    groupDetailsTarget = "Album Details" to listOf(
+                                                        "Metadata Album" to entry.key,
+                                                        "Display Name" to shownName,
+                                                        "Tracks" to "${entry.value.size}"
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1182,6 +1556,230 @@ fun MusicScreen(
                     }
                 },
                 onDismiss = { deleteTargetTrack = null }
+            )
+        }
+
+        // Safe Custom Label Editor Dialog
+        editLabelTarget?.let { (key, entityType, original) ->
+            val current = customLabels[key]
+            EditCustomLabelDialog(
+                entityTypeLabel = entityType,
+                originalTitle = original,
+                currentCustomTitle = current?.customTitle,
+                currentNote = current?.note ?: "",
+                onSave = { newTitle, newNote ->
+                    scope.launch { repository.saveCustomLabel(key, newTitle, newNote) }
+                    editLabelTarget = null
+                    showToast("$entityType label updated")
+                },
+                onResetToDefault = {
+                    scope.launch { repository.clearCustomLabel(key) }
+                    editLabelTarget = null
+                    showToast("Restored original $entityType title")
+                },
+                onDismiss = { editLabelTarget = null }
+            )
+        }
+
+        // Group Details Dialog
+        groupDetailsTarget?.let { (title, rows) ->
+            GroupDetailsDialog(
+                title = title,
+                accent = CyanNeon,
+                rows = rows,
+                onDismiss = { groupDetailsTarget = null }
+            )
+        }
+
+        // Add to Playlist Dialog
+        addToPlaylistTrack?.let { track ->
+            AddToPlaylistDialog(
+                trackName = displayTitle("media:${track.id}", track.name),
+                playlists = playlists,
+                onSelectPlaylist = { pl ->
+                    scope.launch { repository.addTrackToPlaylist(pl.id, track.id) }
+                    addToPlaylistTrack = null
+                    showToast("Added to \"${pl.name}\"")
+                },
+                onCreateNewAndAdd = { newName ->
+                    scope.launch {
+                        val pl = repository.createPlaylist(newName)
+                        repository.addTrackToPlaylist(pl.id, track.id)
+                    }
+                    addToPlaylistTrack = null
+                    showToast("Created \"$newName\" & added song")
+                },
+                onDismiss = { addToPlaylistTrack = null }
+            )
+        }
+
+        // Create or Edit Playlist Dialog
+        if (showCreatePlaylistDialog || editTargetPlaylist != null) {
+            CreateOrEditPlaylistDialog(
+                existingPlaylist = editTargetPlaylist,
+                onSave = { name, desc ->
+                    scope.launch {
+                        val existing = editTargetPlaylist
+                        if (existing == null) {
+                            repository.createPlaylist(name, desc)
+                            showToast("Created playlist \"$name\"")
+                        } else {
+                            repository.updatePlaylist(existing, name, desc)
+                            showToast("Updated playlist \"$name\"")
+                        }
+                    }
+                    showCreatePlaylistDialog = false
+                    editTargetPlaylist = null
+                },
+                onDismiss = {
+                    showCreatePlaylistDialog = false
+                    editTargetPlaylist = null
+                }
+            )
+        }
+
+        // Delete Playlist Confirmation Dialog
+        deleteTargetPlaylist?.let { pl ->
+            AlertDialog(
+                onDismissRequest = { deleteTargetPlaylist = null },
+                containerColor = SurfaceElevated,
+                title = { Text("Delete Playlist?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Delete playlist \"${pl.name}\"? Your audio files on the device will NOT be deleted.",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            scope.launch { repository.deletePlaylist(pl.id) }
+                            deleteTargetPlaylist = null
+                            showToast("Playlist deleted")
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = RoseNeon, contentColor = Color.White)
+                    ) {
+                        Text("Delete", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteTargetPlaylist = null }) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
+            )
+        }
+
+        // Safe Custom Label Editor Dialog
+        editLabelTarget?.let { (key, entityType, original) ->
+            val current = customLabels[key]
+            EditCustomLabelDialog(
+                entityTypeLabel = entityType,
+                originalTitle = original,
+                currentCustomTitle = current?.customTitle,
+                currentNote = current?.note ?: "",
+                onSave = { newTitle, newNote ->
+                    scope.launch { repository.saveCustomLabel(key, newTitle, newNote) }
+                    editLabelTarget = null
+                    showToast("$entityType label updated")
+                },
+                onResetToDefault = {
+                    scope.launch { repository.clearCustomLabel(key) }
+                    editLabelTarget = null
+                    showToast("Restored original $entityType title")
+                },
+                onDismiss = { editLabelTarget = null }
+            )
+        }
+
+        // Group Details Dialog
+        groupDetailsTarget?.let { (title, rows) ->
+            GroupDetailsDialog(
+                title = title,
+                accent = CyanNeon,
+                rows = rows,
+                onDismiss = { groupDetailsTarget = null }
+            )
+        }
+
+        // Add to Playlist Dialog
+        addToPlaylistTrack?.let { track ->
+            AddToPlaylistDialog(
+                trackName = displayTitle("media:${track.id}", track.name),
+                playlists = playlists,
+                onSelectPlaylist = { pl ->
+                    scope.launch { repository.addTrackToPlaylist(pl.id, track.id) }
+                    addToPlaylistTrack = null
+                    showToast("Added to \"${pl.name}\"")
+                },
+                onCreateNewAndAdd = { newName ->
+                    scope.launch {
+                        val pl = repository.createPlaylist(newName)
+                        repository.addTrackToPlaylist(pl.id, track.id)
+                    }
+                    addToPlaylistTrack = null
+                    showToast("Created \"$newName\" & added song")
+                },
+                onDismiss = { addToPlaylistTrack = null }
+            )
+        }
+
+        // Create or Edit Playlist Dialog
+        if (showCreatePlaylistDialog || editTargetPlaylist != null) {
+            CreateOrEditPlaylistDialog(
+                existingPlaylist = editTargetPlaylist,
+                onSave = { name, desc ->
+                    scope.launch {
+                        val existing = editTargetPlaylist
+                        if (existing == null) {
+                            repository.createPlaylist(name, desc)
+                            showToast("Created playlist \"$name\"")
+                        } else {
+                            repository.updatePlaylist(existing, name, desc)
+                            showToast("Updated playlist \"$name\"")
+                        }
+                    }
+                    showCreatePlaylistDialog = false
+                    editTargetPlaylist = null
+                },
+                onDismiss = {
+                    showCreatePlaylistDialog = false
+                    editTargetPlaylist = null
+                }
+            )
+        }
+
+        // Delete Playlist Confirmation Dialog
+        deleteTargetPlaylist?.let { pl ->
+            AlertDialog(
+                onDismissRequest = { deleteTargetPlaylist = null },
+                containerColor = SurfaceElevated,
+                title = { Text("Delete Playlist?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Delete playlist \"${pl.name}\"? Your audio files on the device will NOT be deleted.",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            scope.launch { repository.deletePlaylist(pl.id) }
+                            deleteTargetPlaylist = null
+                            showToast("Playlist deleted")
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = RoseNeon, contentColor = Color.White)
+                    ) {
+                        Text("Delete", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteTargetPlaylist = null }) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
             )
         }
 

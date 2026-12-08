@@ -81,6 +81,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletNeon
 import com.example.util.MediaPermissionState
+import com.example.util.RefreshRateStatus
 import com.example.voice.VoiceControlManager
 import kotlinx.coroutines.launch
 
@@ -90,16 +91,20 @@ fun MoreScreen(
     voiceControlManager: VoiceControlManager,
     preferences: AuraPreferencesManager,
     uiSettings: AuraUiSettings,
+    refreshRateStatus: RefreshRateStatus,
     permissionState: MediaPermissionState,
     hasMicPermission: Boolean,
+    onHighRefreshRateChanged: (Boolean) -> Unit,
     onPreviewThemeChanged: (AppTheme?) -> Unit,
     onSelectTheme: (AppTheme) -> Unit,
     onRestoreHiddenBubble: () -> Unit,
     onRequestMediaPermissions: () -> Unit,
     onRequestMicPermission: (afterGrantAction: () -> Unit) -> Unit,
+    onRequestNotificationPermission: (onResult: (Boolean) -> Unit) -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenSidebar: () -> Unit,
     onNavigateToNotebook: () -> Unit,
+    onNavigateToMyHisab: () -> Unit,
     onNavigateToVideo: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -468,6 +473,22 @@ fun MoreScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = AmberNeon, modifier = Modifier.size(18.dp))
                     }
                 }
+            }
+
+            // ==================================================================
+            // CARD 6+: ORGANIZED PERFORMANCE, NOTEBOOK/HISAB, NOTIFICATIONS, STORAGE & APP INFO
+            // ==================================================================
+            item {
+                MasterOrganizedSettingsCards(
+                    repository = repository,
+                    preferences = preferences,
+                    uiSettings = uiSettings,
+                    refreshRateStatus = refreshRateStatus,
+                    onHighRefreshRateChanged = onHighRefreshRateChanged,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onOpenAppSettings = onOpenAppSettings,
+                    onNavigateToMyHisab = onNavigateToMyHisab
+                )
             }
         }
     }

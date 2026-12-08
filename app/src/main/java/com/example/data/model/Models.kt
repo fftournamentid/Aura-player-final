@@ -1,8 +1,12 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(tableName = "media_items")
 data class MediaItem(
     @PrimaryKey val id: String,
@@ -21,6 +25,7 @@ data class MediaItem(
     val lastPlayedPosition: Long = 0L // in seconds
 )
 
+@Immutable
 @Entity(tableName = "vault_items")
 data class VaultItem(
     @PrimaryKey val id: String,
@@ -39,6 +44,7 @@ data class VaultItem(
     val originalMediaId: String? = null
 )
 
+@Immutable
 @Entity(tableName = "notes")
 data class NoteItem(
     @PrimaryKey val id: String,
@@ -49,6 +55,183 @@ data class NoteItem(
     val isPinned: Boolean = false
 )
 
+@Immutable
+@Entity(tableName = "playlists")
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(
+    tableName = "playlist_tracks",
+    primaryKeys = ["playlistId", "mediaId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = PlaylistEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["playlistId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["playlistId"]),
+        Index(value = ["mediaId"])
+    ]
+)
+data class PlaylistTrackCrossRef(
+    val playlistId: String,
+    val mediaId: String,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * Local safe custom display labels / renames for songs, videos, folders, artists, and albums.
+ * Stored inside Aura Player's Room DB so OS MediaStore files are never corrupted or faked.
+ */
+@Immutable
+@Entity(tableName = "custom_labels")
+data class CustomLabelEntity(
+    @PrimaryKey val targetKey: String, // e.g., "media:<id>", "folder:<name>", "artist:<name>", "album:<name>", "video_folder:<name>"
+    val customTitle: String,
+    val note: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * My Hisab customer / supplier profile.
+ * openingBalancePaise uses signed paise (1 Rupee = 100 paise):
+ *   > 0 : Receivable (पैसे लेने हैं - customer owes you)
+ *   < 0 : Payable (पैसे देने हैं - you owe customer)
+ */
+@Immutable
+@Entity(
+    tableName = "hisab_customers",
+    indices = [Index(value = ["normalizedPhone"])]
+)
+data class HisabCustomerEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val phone: String,
+    val normalizedPhone: String,
+    val address: String = "",
+    val notes: String = "",
+    val customerType: String = TYPE_CUSTOMER, // "CUSTOMER" or "SUPPLIER"
+    val category: String = "General",
+    val openingBalancePaise: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val TYPE_CUSTOMER = "CUSTOMER"
+        const val TYPE_SUPPLIER = "SUPPLIER"
+    }
+}
+
+/**
+ * My Hisab ledger transaction entry.
+ * amountPaise is always strictly positive (> 0).
+ * type is "RECEIVED" (payment received from customer -> lowers receivable / raises payable)
+ * or "GIVEN" (credit/payment given to customer -> raises receivable / lowers payable).
+ * description is strictly OPTIONAL.
+ */
+@Immutable
+@Entity(
+    tableName = "hisab_transactions",
+    foreignKeys = [
+        ForeignKey(
+            entity = HisabCustomerEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["customerId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["customerId"]),
+        Index(value = ["timestamp"])
+    ]
+)
+data class HisabTransactionEntity(
+    @PrimaryKey val id: String,
+    val customerId: String,
+    val amountPaise: Long,
+    val type: String, // "RECEIVED" or "GIVEN"
+    val description: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val TYPE_RECEIVED = "RECEIVED"
+        const val TYPE_GIVEN = "GIVEN"
+        const val TYPE_CREDIT = "CREDIT"
+        const val TYPE_DEBIT = "DEBIT"
+        const val TYPE_PAYMENT = "PAYMENT"
+        const val TYPE_ADJUSTMENT_ADD = "ADJUSTMENT_ADD"
+        const val TYPE_ADJUSTMENT_SUB = "ADJUSTMENT_SUB"
+
+        val ALL_TYPES = listOf(
+            TYPE_RECEIVED,
+            TYPE_GIVEN,
+            TYPE_CREDIT,
+            TYPE_DEBIT,
+            TYPE_PAYMENT,
+            TYPE_ADJUSTMENT_ADD,
+            TYPE_ADJUSTMENT_SUB
+        )
+
+        /**
+         * Returns true if this transaction increases what the customer owes you (receivable),
+         * false if it reduces receivable / represents payment received.
+         */
+        fun isReceivableIncrease(type: String): Boolean {
+            return type == TYPE_GIVEN || type == TYPE_CREDIT || type == TYPE_ADJUSTMENT_ADD
+        }
+
+        fun displayLabel(type: String): String = when (type) {
+            TYPE_RECEIVED -> "Money Received"
+            TYPE_GIVEN -> "Money Given"
+            TYPE_CREDIT -> "Credit"
+            TYPE_DEBIT -> "Debit"
+            TYPE_PAYMENT -> "Payment"
+            TYPE_ADJUSTMENT_ADD -> "Balance Adjustment (+)"
+            TYPE_ADJUSTMENT_SUB -> "Balance Adjustment (-)"
+            else -> type
+        }
+    }
+}
+
+@Immutable
+@Entity(
+    tableName = "hisab_reminders",
+    foreignKeys = [
+        ForeignKey(
+            entity = HisabCustomerEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["customerId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["customerId"]),
+        Index(value = ["scheduledAt"])
+    ]
+)
+data class HisabReminderEntity(
+    @PrimaryKey val id: String,
+    val customerId: String,
+    val customerName: String,
+    val amountPaise: Long,
+    val message: String,
+    val scheduledAt: Long,
+    val isCompleted: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
 data class EqualizerPreset(
     val id: String,
     val name: String,

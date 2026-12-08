@@ -13,8 +13,11 @@ import com.example.util.MediaPermissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -29,7 +32,16 @@ class VoiceControlManager(
     private val audioPlayer: AuraAudioPlayer
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val executor = VoiceCommandExecutor(context, repository, audioPlayer)
+
+    private val _navigationEvents = MutableSharedFlow<VoiceNavTarget>(extraBufferCapacity = 4)
+    val navigationEvents: SharedFlow<VoiceNavTarget> = _navigationEvents.asSharedFlow()
+
+    private val executor = VoiceCommandExecutor(
+        context = context,
+        repository = repository,
+        audioPlayer = audioPlayer,
+        onNavigateTarget = { target -> _navigationEvents.tryEmit(target) }
+    )
 
     private val _uiState = MutableStateFlow(VoiceControlUiState())
     val uiState: StateFlow<VoiceControlUiState> = _uiState.asStateFlow()
@@ -181,6 +193,36 @@ class VoiceControlManager(
             )
         } else {
             enableVoiceControl(testMode = true)
+        }
+    }
+
+    /**
+     * Fuzzy-matches a spoken or typed song query (e.g., "Play Tum Hi Ho") against the local MediaStore audio library.
+     */
+    fun executeSpokenSongQuery(query: String) {
+        scope.launch {
+            val result = executor.executePlaySongByName(query)
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    lastFeedbackMessage = result.message
+                )
+            }
+        }
+    }
+
+    /**
+     * Fuzzy-matches a spoken or typed song query (e.g., "Play Tum Hi Ho") against the local MediaStore audio library.
+     */
+    fun executeSpokenSongQuery(query: String) {
+        scope.launch {
+            val result = executor.executePlaySongByName(query)
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    lastFeedbackMessage = result.message
+                )
+            }
         }
     }
 

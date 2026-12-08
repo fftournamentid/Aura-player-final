@@ -1,8 +1,10 @@
 package com.example.voice
 
 import android.content.Context
+import android.content.Intent
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import com.example.MainActivity
 import com.example.data.repository.AuraRepository
 import com.example.player.AuraAudioPlayer
 import kotlinx.coroutines.Dispatchers
@@ -16,13 +18,14 @@ data class CommandExecutionResult(
 )
 
 /**
- * Executes verified voice commands directly against Aura Player's existing AuraAudioPlayer
- * and Room-backed Favorites in AuraRepository.
+ * Executes verified voice commands directly against Aura Player's AuraAudioPlayer,
+ * Room-backed Favorites, Notebook, and My Hisab navigation.
  */
 class VoiceCommandExecutor(
     private val context: Context,
     private val repository: AuraRepository,
-    private val audioPlayer: AuraAudioPlayer
+    private val audioPlayer: AuraAudioPlayer,
+    private val onNavigateTarget: (VoiceNavTarget) -> Unit
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     @Volatile
@@ -67,11 +70,29 @@ class VoiceCommandExecutor(
                 VoiceCommand.VOLUME_UP -> executeVolumeUp()
                 VoiceCommand.VOLUME_DOWN -> executeVolumeDown()
                 VoiceCommand.FAVORITE_SONG -> executeFavoriteSong()
+                VoiceCommand.ADD_CURRENT_FAVORITE -> executeAddCurrentToFavorites()
+                VoiceCommand.OPEN_NOTEBOOK -> executeOpenSection(VoiceNavTarget.NOTEBOOK, "Opened Notebook")
+                VoiceCommand.OPEN_MY_HISAB -> executeOpenSection(VoiceNavTarget.MY_HISAB, "Opened My Hisab")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed executing $command: ${e.message}", e)
             CommandExecutionResult(false, "Could not execute ${command.examplePhrase}")
         }
+    }
+
+    suspend fun executePlaySongByName(spokenQuery: String): CommandExecutionResult {
+        val tracks = repository.audioTracks.first()
+        if (tracks.isEmpty()) {
+            val msg = "No songs in library to play"
+            speakLocallyIfAvailable(msg)
+            return CommandExecutionResult(false, msg)
+        }
+        val matched = SongTitleFuzzyMatcher.findBestTrack(spokenQuery, tracks)
+            ?: return CommandExecutionResult(false, "No song matched \"$spokenQuery\"")
+        withContext(Dispatchers.Main) {
+            audioPlayer.playTrack(matched, tracks)
+        }
+        return CommandExecutionResult(true, "Playing \"${matched.name}\"")
     }
 
     private suspend fun executePlay(): CommandExecutionResult {
@@ -159,6 +180,30 @@ class VoiceCommandExecutor(
         return CommandExecutionResult(true, "Playing favorite: \"${selected.name}\"")
     }
 
+    private suspend fun executeAddCurrentToFavorites(): CommandExecutionResult {
+        val current = audioPlayer.state.value.currentTrack
+            ?: return CommandExecutionResult(false, "No song is currently playing")
+        repository.toggleFavorite(current.id, true)
+        withContext(Dispatchers.Main) {
+            audioPlayer.updateTrackMetadata(current.copy(isFavorite = true))
+        }
+        return CommandExecutionResult(true, "Added \"${current.name}\" to Favorites")
+    }
+
+    private suspend fun executeOpenSection(target: VoiceNavTarget, successMsg: String): CommandExecutionResult {
+        onNavigateTarget(target)
+        try {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_VOICE_NAV_TARGET, target.name)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // If OS blocks background activity launch, MainActivity still observes navigationEvents when foregrounded
+        }
+        return CommandExecutionResult(true, successMsg)
+    }
+
     fun shutdown() {
         try {
             tts?.stop()
@@ -172,5 +217,6 @@ class VoiceCommandExecutor(
         private const val TAG = "VoiceCommandExecutor"
         private const val PREFS_NAME = "aura_voice_prefs"
         private const val KEY_LAST_FAVORITE_ID = "last_favorite_track_id"
+        const val EXTRA_VOICE_NAV_TARGET = "extra_voice_nav_target"
     }
 }

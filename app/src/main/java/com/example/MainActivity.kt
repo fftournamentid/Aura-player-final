@@ -66,7 +66,10 @@ import com.example.data.model.AppTheme
 import com.example.data.model.MediaItem
 import com.example.data.model.NoteItem
 import com.example.data.preferences.AuraPreferencesManager
+import com.example.data.preferences.NoteDraft
 import com.example.data.repository.AuraRepository
+import com.example.hisab.HisabReminderReceiver
+import com.example.hisab.HisabReminderScheduler
 import com.example.player.AuraAudioPlayer
 import com.example.player.MediaPlaybackService
 import com.example.ui.components.AnimatedUiCursorOverlay
@@ -75,32 +78,47 @@ import com.example.ui.components.LocalUiTraceRegistry
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.SidebarDrawer
 import com.example.ui.components.UiTraceRegistry
+import com.example.ui.hisab.HisabCustomerDetailScreen
 import com.example.ui.more.MoreScreen
 import com.example.ui.music.FullMusicPlayerDialog
 import com.example.ui.music.MusicScreen
 import com.example.ui.notebook.NoteEditorScreen
-import com.example.ui.notebook.NotebookScreen
+import com.example.ui.notebook.NotebookHubScreen
 import com.example.ui.theme.LocalAuraPalette
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ThemeBackdrop
 import com.example.ui.vault.VaultScreen
 import com.example.ui.video.VideoPlayerDialog
 import com.example.ui.video.VideoScreen
+import com.example.util.DisplayRefreshRateHelper
 import com.example.util.MediaPermissions
+import com.example.util.RefreshRateStatus
+import com.example.voice.VoiceCommandExecutor
 import com.example.voice.VoiceControlManager
+import com.example.voice.VoiceNavTarget
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val pendingNavEvent = MutableStateFlow<VoiceNavTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val app = application as AuraApplication
-        handlePlaybackIntent(intent, app.audioPlayer)
+        handleIncomingIntent(intent, app.audioPlayer)
+
+        val initialRefreshStatus = DisplayRefreshRateHelper.applyAdaptiveRefreshRate(
+            activity = this,
+            enableHighRefreshRate = app.preferences.settings.value.highRefreshRateEnabled
+        )
 
         setContent {
             val uiSettings by app.preferences.settings.collectAsState()
             var previewTheme by remember { mutableStateOf<AppTheme?>(null) }
+            var refreshRateStatus by remember { mutableStateOf(initialRefreshStatus) }
+            val externalNav by pendingNavEvent.collectAsState()
             val effectiveTheme = previewTheme ?: uiSettings.selectedTheme
 
             MyApplicationTheme(
@@ -113,22 +131,47 @@ class MainActivity : ComponentActivity() {
                     voiceControlManager = app.voiceControlManager,
                     preferences = app.preferences,
                     effectiveTheme = effectiveTheme,
+                    refreshRateStatus = refreshRateStatus,
+                    externalNavTarget = externalNav,
+                    onConsumeExternalNav = { pendingNavEvent.value = null },
+                    onHighRefreshRateChanged = { enabled ->
+                        preferencesSetHighRefresh(app.preferences, enabled)
+                        refreshRateStatus = DisplayRefreshRateHelper.applyAdaptiveRefreshRate(
+                            activity = this@MainActivity,
+                            enableHighRefreshRate = enabled
+                        )
+                    },
                     onPreviewThemeChanged = { previewTheme = it }
                 )
             }
         }
     }
 
+    private fun preferencesSetHighRefresh(preferences: AuraPreferencesManager, enabled: Boolean) {
+        preferences.setHighRefreshRateEnabled(enabled)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val app = application as AuraApplication
-        handlePlaybackIntent(intent, app.audioPlayer)
+        handleIncomingIntent(intent, app.audioPlayer)
     }
 
-    private fun handlePlaybackIntent(intent: Intent?, audioPlayer: AuraAudioPlayer) {
-        if (intent?.getBooleanExtra(MediaPlaybackService.EXTRA_OPEN_FULL_PLAYER, false) == true) {
+    private fun handleIncomingIntent(intent: Intent?, audioPlayer: AuraAudioPlayer) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(MediaPlaybackService.EXTRA_OPEN_FULL_PLAYER, false)) {
             if (audioPlayer.state.value.currentTrack != null) {
                 audioPlayer.setFullPlayerOpen(true)
+            }
+        }
+        if (intent.getBooleanExtra(HisabReminderReceiver.EXTRA_OPEN_HISAB, false)) {
+            pendingNavEvent.value = VoiceNavTarget.MY_HISAB
+        }
+        val voiceTarget = intent.getStringExtra(VoiceCommandExecutor.EXTRA_VOICE_NAV_TARGET)
+        if (!voiceTarget.isNullOrBlank()) {
+            when (voiceTarget) {
+                VoiceNavTarget.NOTEBOOK.name -> pendingNavEvent.value = VoiceNavTarget.NOTEBOOK
+                VoiceNavTarget.MY_HISAB.name -> pendingNavEvent.value = VoiceNavTarget.MY_HISAB
             }
         }
     }
@@ -141,6 +184,10 @@ fun AuraMainApp(
     voiceControlManager: VoiceControlManager,
     preferences: AuraPreferencesManager,
     effectiveTheme: AppTheme,
+    refreshRateStatus: RefreshRateStatus,
+    externalNavTarget: VoiceNavTarget?,
+    onConsumeExternalNav: () -> Unit,
+    onHighRefreshRateChanged: (Boolean) -> Unit,
     onPreviewThemeChanged: (AppTheme?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -160,6 +207,7 @@ fun AuraMainApp(
     // Microphone permission state (requested ONLY on demand when user enables/tests Voice Control)
     var hasMicPermission by remember { mutableStateOf(MediaPermissions.hasRecordAudioPermission(context)) }
     var pendingMicGrantAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingNotifResultCallback by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -186,8 +234,21 @@ fun AuraMainApp(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
-        // Notification permission result handled gracefully; media playback continues either way
+    ) { granted ->
+        val callback = pendingNotifResultCallback
+        pendingNotifResultCallback = null
+        callback?.invoke(granted)
+    }
+
+    val requestNotificationPermission: (onResult: (Boolean) -> Unit) -> Unit = { onResult ->
+        if (HisabReminderScheduler.hasNotificationPermission(context)) {
+            onResult(true)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pendingNotifResultCallback = onResult
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onResult(true)
+        }
     }
 
     // Request required media permissions automatically on first app open, or scan if already granted
@@ -196,7 +257,7 @@ fun AuraMainApp(
         permissionState = currentPerm
         hasMicPermission = MediaPermissions.hasRecordAudioPermission(context)
         voiceControlManager.refreshStatus()
-        if (currentPerm.hasAnyMediaAccess) {
+        if (currentPerm.hasAnyMediaAccess && uiSettings.autoScanOnLaunch) {
             repository.scanDeviceMedia()
         }
         val alreadyPrompted = sharedPrefs.getBoolean("initial_media_perm_requested", false)
@@ -236,21 +297,70 @@ fun AuraMainApp(
 
     // Main Navigation Tab State: "music", "video", "notebook", "vault", "more"
     var currentTab by remember { mutableStateOf("music") }
-    // Lifted Music Sub-Tab ("songs", "favorites", "folders", "artists", "albums")
-    // Enables Smart Mini Player <-> Floating Bubble transition AND Animated Cursor section triggers
+    // Lifted Music Sub-Tab ("songs", "favorites", "playlists", "folders", "artists", "albums")
     var musicSubTab by remember { mutableStateOf("songs") }
+    // Independent Notebook Hub section: "notebook" (left) | "hisab" (right)
+    var notebookHubSection by remember { mutableStateOf("notebook") }
     var subSectionCursorKey by remember { mutableStateOf("music:songs") }
 
     // Fullscreen Modals & Flows
     var playingVideoItem by remember { mutableStateOf<MediaItem?>(null) }
     var isNoteEditorOpen by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<NoteItem?>(null) }
+    var editingDraft by remember { mutableStateOf<NoteDraft?>(null) }
+    var activeHisabCustomerId by remember { mutableStateOf<String?>(null) }
 
     // Floating bubble session hide toggle (hiding never stops playback!)
     var isBubbleHiddenByUser by remember { mutableStateOf(false) }
 
     val allNotes by repository.allNotes.collectAsState(initial = emptyList())
     val playerState by player.state.collectAsState()
+
+    val isFullScreenOverlayOpen = isNoteEditorOpen || activeHisabCustomerId != null
+
+    // Handle in-app Jarvis voice navigation ("Hey Jarvis, Open Notebook" / "Open My Hisab")
+    LaunchedEffect(voiceControlManager) {
+        voiceControlManager.navigationEvents.collect { target ->
+            player.setFullPlayerOpen(false)
+            playingVideoItem = null
+            isNoteEditorOpen = false
+            activeHisabCustomerId = null
+            when (target) {
+                VoiceNavTarget.NOTEBOOK -> {
+                    currentTab = "notebook"
+                    notebookHubSection = "notebook"
+                    subSectionCursorKey = "notebook:notes"
+                }
+                VoiceNavTarget.MY_HISAB -> {
+                    currentTab = "notebook"
+                    notebookHubSection = "hisab"
+                    subSectionCursorKey = "notebook:hisab"
+                }
+            }
+        }
+    }
+
+    // Handle external notification / intent navigation (e.g. tapping My Hisab payment reminder)
+    LaunchedEffect(externalNavTarget) {
+        val target = externalNavTarget ?: return@LaunchedEffect
+        player.setFullPlayerOpen(false)
+        playingVideoItem = null
+        isNoteEditorOpen = false
+        activeHisabCustomerId = null
+        when (target) {
+            VoiceNavTarget.NOTEBOOK -> {
+                currentTab = "notebook"
+                notebookHubSection = "notebook"
+                subSectionCursorKey = "notebook:notes"
+            }
+            VoiceNavTarget.MY_HISAB -> {
+                currentTab = "notebook"
+                notebookHubSection = "hisab"
+                subSectionCursorKey = "notebook:hisab"
+            }
+        }
+        onConsumeExternalNav()
+    }
 
     // Request POST_NOTIFICATIONS once on Android 13+ when user starts playing music so MediaStyle controls show cleanly
     LaunchedEffect(playerState.currentTrack?.id, playerState.isPlaying) {
@@ -269,10 +379,12 @@ fun AuraMainApp(
     }
 
     // Unified Section Key that triggers the Animated UI Cursor once per opened section
-    val effectiveSectionKey = remember(currentTab, musicSubTab, subSectionCursorKey, isNoteEditorOpen) {
+    val effectiveSectionKey = remember(currentTab, musicSubTab, notebookHubSection, subSectionCursorKey, isNoteEditorOpen, activeHisabCustomerId) {
         when {
             isNoteEditorOpen -> "notebook:editor"
+            activeHisabCustomerId != null -> "hisab:customer_detail"
             currentTab == "music" -> "music:$musicSubTab"
+            currentTab == "notebook" -> "notebook:$notebookHubSection"
             subSectionCursorKey.startsWith("$currentTab:") -> subSectionCursorKey
             else -> "$currentTab:root"
         }
@@ -280,8 +392,8 @@ fun AuraMainApp(
 
     // Smart Player Presentation Logic:
     // - Bottom Mini Player Bar inside main Music (Songs) view
-    // - Circular Draggable Floating Music Bubble across Video, Folders, Artists, Albums, Favorites, Vault, Notebook, Settings
-    val isInMainMusicView = currentTab == "music" && musicSubTab == "songs" && !isNoteEditorOpen
+    // - Circular Draggable Floating Music Bubble across Video, Folders, Artists, Albums, Favorites, Vault, Notebook, My Hisab, Settings
+    val isInMainMusicView = currentTab == "music" && musicSubTab == "songs" && !isFullScreenOverlayOpen
     val showBottomMiniPlayer = playerState.currentTrack != null &&
         !playerState.isFullPlayerOpen &&
         isInMainMusicView &&
@@ -289,14 +401,14 @@ fun AuraMainApp(
     val showFloatingBubble = playerState.currentTrack != null &&
         !playerState.isFullPlayerOpen &&
         !isInMainMusicView &&
-        !isNoteEditorOpen &&
+        !isFullScreenOverlayOpen &&
         playingVideoItem == null &&
         uiSettings.floatingBubbleEnabled &&
         !isBubbleHiddenByUser
 
-    // System Back Handling (NoteEditorScreen handles its own BackHandler with unsaved-changes guard)
+    // System Back Handling (NoteEditorScreen & HisabCustomerDetailScreen handle their own BackHandler)
     BackHandler(
-        enabled = !isNoteEditorOpen && (playingVideoItem != null || playerState.isFullPlayerOpen || drawerState.isOpen || currentTab != "music")
+        enabled = !isFullScreenOverlayOpen && (playingVideoItem != null || playerState.isFullPlayerOpen || drawerState.isOpen || currentTab != "music")
     ) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
@@ -317,7 +429,7 @@ fun AuraMainApp(
     CompositionLocalProvider(LocalUiTraceRegistry provides traceRegistry) {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            gesturesEnabled = !isNoteEditorOpen,
+            gesturesEnabled = !isFullScreenOverlayOpen,
             drawerContent = {
                 ModalDrawerSheet(drawerContainerColor = Color.Transparent) {
                     SidebarDrawer(
@@ -345,7 +457,7 @@ fun AuraMainApp(
                 Scaffold(
                     containerColor = Color.Transparent,
                     bottomBar = {
-                        if (!isNoteEditorOpen) {
+                        if (!isFullScreenOverlayOpen) {
                             Column(modifier = Modifier.navigationBarsPadding()) {
                                 // Smart Bottom Mini Player Bar (shown smoothly inside Music section)
                                 AnimatedVisibility(
@@ -521,18 +633,41 @@ fun AuraMainApp(
                                 )
                             }
                             "notebook" -> {
-                                NotebookScreen(
+                                NotebookHubScreen(
+                                    activeSection = notebookHubSection,
+                                    onSectionChange = { section ->
+                                        notebookHubSection = section
+                                        subSectionCursorKey = "notebook:$section"
+                                    },
                                     notes = allNotes,
                                     repository = repository,
+                                    preferences = preferences,
+                                    uiSettings = uiSettings,
                                     onOpenDrawer = { scope.launch { drawerState.open() } },
                                     onCreateNewNote = {
                                         editingNote = null
+                                        editingDraft = null
                                         isNoteEditorOpen = true
                                     },
                                     onOpenNote = { note ->
                                         editingNote = note
+                                        editingDraft = null
                                         isNoteEditorOpen = true
-                                    }
+                                    },
+                                    onRestoreDraft = {
+                                        val draft = preferences.loadNoteDraft()
+                                        if (draft != null) {
+                                            editingNote = draft.noteId?.let { id ->
+                                                allNotes.firstOrNull { it.id == id }
+                                            }
+                                            editingDraft = draft
+                                            isNoteEditorOpen = true
+                                        }
+                                    },
+                                    onOpenHisabCustomer = { customerId ->
+                                        activeHisabCustomerId = customerId
+                                    },
+                                    onRequestNotificationPermission = requestNotificationPermission
                                 )
                             }
                             "vault" -> {
@@ -553,8 +688,10 @@ fun AuraMainApp(
                                     voiceControlManager = voiceControlManager,
                                     preferences = preferences,
                                     uiSettings = uiSettings,
+                                    refreshRateStatus = refreshRateStatus,
                                     permissionState = permissionState,
                                     hasMicPermission = hasMicPermission,
+                                    onHighRefreshRateChanged = onHighRefreshRateChanged,
                                     onPreviewThemeChanged = onPreviewThemeChanged,
                                     onSelectTheme = { newTheme -> preferences.setTheme(newTheme) },
                                     onRestoreHiddenBubble = { isBubbleHiddenByUser = false },
@@ -570,9 +707,17 @@ fun AuraMainApp(
                                             voicePermissionLauncher.launch(MediaPermissions.voiceControlRequestPermissions())
                                         }
                                     },
+                                    onRequestNotificationPermission = requestNotificationPermission,
                                     onOpenAppSettings = { MediaPermissions.openAppSettings(context) },
                                     onOpenSidebar = { scope.launch { drawerState.open() } },
-                                    onNavigateToNotebook = { currentTab = "notebook" },
+                                    onNavigateToNotebook = {
+                                        currentTab = "notebook"
+                                        notebookHubSection = "notebook"
+                                    },
+                                    onNavigateToMyHisab = {
+                                        currentTab = "notebook"
+                                        notebookHubSection = "hisab"
+                                    },
                                     onNavigateToVideo = { currentTab = "video" }
                                 )
                             }
@@ -580,7 +725,7 @@ fun AuraMainApp(
                     }
                 }
 
-                // Draggable Floating Music Bubble (shown smoothly across Video, Folders, Artists, Albums, Favorites, Vault, Notes, Settings)
+                // Draggable Floating Music Bubble (shown smoothly across Video, Folders, Artists, Albums, Favorites, Vault, Notes, My Hisab, Settings)
                 AnimatedVisibility(
                     visible = showFloatingBubble,
                     enter = scaleIn(initialScale = 0.65f) + fadeIn(),
@@ -600,7 +745,7 @@ fun AuraMainApp(
                     )
                 }
 
-                // Full-Screen Note Editor Overlay (IME-safe, full height)
+                // Full-Screen Note Editor Overlay (IME-safe, full height, auto-draft recovery)
                 AnimatedVisibility(
                     visible = isNoteEditorOpen,
                     enter = slideInVertically(initialOffsetY = { it }),
@@ -608,12 +753,32 @@ fun AuraMainApp(
                 ) {
                     NoteEditorScreen(
                         existingNote = editingNote,
+                        initialDraft = editingDraft,
                         repository = repository,
+                        preferences = preferences,
                         onClose = {
                             isNoteEditorOpen = false
                             editingNote = null
+                            editingDraft = null
                         }
                     )
+                }
+
+                // Full-Screen My Hisab Customer Account Detail Overlay
+                AnimatedVisibility(
+                    visible = activeHisabCustomerId != null,
+                    enter = slideInVertically(initialOffsetY = { it }),
+                    exit = slideOutVertically(targetOffsetY = { it })
+                ) {
+                    activeHisabCustomerId?.let { customerId ->
+                        HisabCustomerDetailScreen(
+                            customerId = customerId,
+                            repository = repository,
+                            uiSettings = uiSettings,
+                            onBack = { activeHisabCustomerId = null },
+                            onRequestNotificationPermission = requestNotificationPermission
+                        )
+                    }
                 }
 
                 // Full Music Player Modal (6 Templates & Equalizer)

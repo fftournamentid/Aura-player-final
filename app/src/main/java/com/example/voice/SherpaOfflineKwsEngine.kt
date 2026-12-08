@@ -237,6 +237,7 @@ class SherpaOfflineKwsEngine(
         var tailPos = 0
         var tailFilled = false
         var consecutiveReadErrors = 0
+        var consecutiveSilentChunks = 0
         var lastWindowNotifyMs = 0L
 
         while (isRunning.get()) {
@@ -283,6 +284,14 @@ class SherpaOfflineKwsEngine(
             val samples = if (read == pcmFloat.size) pcmFloat else pcmFloat.copyOf(read)
             val nowMs = SystemClock.elapsedRealtime()
 
+            // Lightweight RMS energy check for battery-friendly background listening
+            var sumSq = 0.0
+            for (i in 0 until read) {
+                val s = pcmFloat[i].toDouble()
+                sumSq += s * s
+            }
+            val rms = kotlin.math.sqrt(sumSq / read.coerceAtLeast(1))
+
             // Check command window expiration
             if (gate.onTick(nowMs) is GateDecision.CommandWindowExpired) {
                 resetCommandStream()
@@ -293,6 +302,18 @@ class SherpaOfflineKwsEngine(
 
             when (gate.stage) {
                 VoiceCommandGateStateMachine.Stage.AWAITING_WAKE_WORD -> {
+                    if (rms < SILENCE_RMS_THRESHOLD) {
+                        consecutiveSilentChunks++
+                        if (consecutiveSilentChunks == SILENCE_RESET_CHUNKS) {
+                            resetWakeStream()
+                        }
+                        if (consecutiveSilentChunks > SILENCE_RESET_CHUNKS) {
+                            continue
+                        }
+                    } else {
+                        consecutiveSilentChunks = 0
+                    }
+
                     val spotter = wakeSpotter ?: break
                     val stream = wakeStream ?: break
                     stream.acceptWaveform(samples, SAMPLE_RATE_HZ)
@@ -404,6 +425,10 @@ class SherpaOfflineKwsEngine(
         private const val SAMPLE_RATE_HZ = 16_000
         private const val CHUNK_SAMPLES = 1_600 // 100ms chunks
         private const val TAIL_RING_SAMPLES = 3_200 // 200ms in-RAM rolling tail (12.8 KB)
+        private const val SILENCE_RMS_THRESHOLD = 0.0025
+        private const val SILENCE_RESET_CHUNKS = 15 // ~1.5s continuous silence -> idle CPU gating
+        private const val SILENCE_RMS_THRESHOLD = 0.0025
+        private const val SILENCE_RESET_CHUNKS = 15 // ~1.5s continuous silence -> idle CPU gating
 
         const val MODEL_ASSET_DIR = "sherpa-onnx-kws"
         const val ENCODER_FILE = "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"

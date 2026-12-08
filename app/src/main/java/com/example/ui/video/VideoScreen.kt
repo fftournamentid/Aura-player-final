@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
@@ -89,6 +90,8 @@ import com.example.ui.components.AuraAccentStrip
 import com.example.ui.components.AuraEmptyStateCard
 import com.example.ui.components.AuraPremiumCard
 import com.example.ui.components.AuraStatBadge
+import com.example.ui.components.EditCustomLabelDialog
+import com.example.ui.components.GroupDetailsDialog
 import com.example.ui.components.MediaDeleteChoiceDialog
 import com.example.ui.components.MediaPermissionBannerCard
 import com.example.ui.components.VideoThumbnailView
@@ -130,6 +133,8 @@ fun VideoScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val allVideos by repository.videos.collectAsState(initial = emptyList())
+    val customLabelsList by repository.allCustomLabels.collectAsState(initial = emptyList())
+    val customLabels = remember(customLabelsList) { customLabelsList.associateBy { it.targetKey } }
     val scanStatus by repository.scanStatus.collectAsState()
 
     // Sub-Tabs: "folders" (DEFAULT) | "all"
@@ -148,7 +153,12 @@ fun VideoScreen(
     var deleteTargetVideo by remember { mutableStateOf<MediaItem?>(null) }
     var pendingConsentDelete by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
     var infoTargetVideo by remember { mutableStateOf<MediaItem?>(null) }
+    var editLabelTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var folderDetailsTarget by remember { mutableStateOf<Pair<String, List<Pair<String, String>>>?>(null) }
     var videoToast by remember { mutableStateOf<String?>(null) }
+
+    fun displayTitle(targetKey: String, original: String): String =
+        customLabels[targetKey]?.customTitle?.takeIf { it.isNotBlank() } ?: original
 
     fun showToast(message: String) {
         videoToast = message
@@ -510,10 +520,13 @@ fun VideoScreen(
                     ) {
                         itemsIndexed(foldersMap, key = { _, e -> e.key }) { index, entry ->
                             val folderName = entry.key
+                            val labelKey = "video_folder:$folderName"
+                            val shownFolderName = displayTitle(labelKey, folderName)
                             val folderVideos = entry.value
                             val totalBytes = folderVideos.sumOf { it.size }
                             val accent = auraAccentForIndex(index)
                             val coverVideo = folderVideos.firstOrNull()
+                            var folderMenuOpen by remember { mutableStateOf(false) }
 
                             AuraPremiumCard(
                                 accentColor = accent,
@@ -539,7 +552,7 @@ fun VideoScreen(
                                         if (coverVideo != null) {
                                             VideoThumbnailView(
                                                 uriString = coverVideo.uri,
-                                                contentDescription = folderName,
+                                                contentDescription = shownFolderName,
                                                 showPlayOverlay = false,
                                                 cornerRadius = 12.dp,
                                                 modifier = Modifier
@@ -560,7 +573,7 @@ fun VideoScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = folderName,
+                                                text = shownFolderName,
                                                 color = TextPrimary,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -576,7 +589,47 @@ fun VideoScreen(
                                             )
                                         }
                                     }
-                                    AuraStatBadge(text = "Open", accentColor = accent)
+                                    Box {
+                                        IconButton(onClick = { folderMenuOpen = true }, modifier = Modifier.size(40.dp)) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "Folder options", tint = TextSecondary)
+                                        }
+                                        DropdownMenu(
+                                            expanded = folderMenuOpen,
+                                            onDismissRequest = { folderMenuOpen = false },
+                                            modifier = Modifier.background(SurfaceElevated)
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Open Folder", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.FolderOpen, null, tint = CyanNeon) },
+                                                onClick = {
+                                                    folderMenuOpen = false
+                                                    selectedFolder = folderName
+                                                    onSectionKeyChanged("video:folder:$folderName")
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Edit Folder Label", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = VioletNeon) },
+                                                onClick = {
+                                                    folderMenuOpen = false
+                                                    editLabelTarget = Triple(labelKey, "Video Folder", folderName)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Folder Details", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Info, null, tint = BlueNeon) },
+                                                onClick = {
+                                                    folderMenuOpen = false
+                                                    folderDetailsTarget = "Video Folder Details" to listOf(
+                                                        "Original Folder" to folderName,
+                                                        "Display Label" to shownFolderName,
+                                                        "Videos" to "${folderVideos.size}",
+                                                        "Total Size" to formatMediaSize(totalBytes)
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -691,7 +744,7 @@ fun VideoScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = video.name,
+                                            text = displayTitle("media:${video.id}", video.name),
                                             color = TextPrimary,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
@@ -732,6 +785,14 @@ fun VideoScreen(
                                                 onClick = {
                                                     isMenuOpen = false
                                                     onPlayVideo(video)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Edit Display Title", color = TextPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = VioletNeon) },
+                                                onClick = {
+                                                    isMenuOpen = false
+                                                    editLabelTarget = Triple("media:${video.id}", "Video", video.name)
                                                 }
                                             )
                                             DropdownMenuItem(
@@ -930,6 +991,66 @@ fun VideoScreen(
                     }
                 },
                 onDismiss = { deleteTargetVideo = null }
+            )
+        }
+
+        editLabelTarget?.let { (key, entityType, original) ->
+            val current = customLabels[key]
+            EditCustomLabelDialog(
+                entityTypeLabel = entityType,
+                originalTitle = original,
+                currentCustomTitle = current?.customTitle,
+                currentNote = current?.note ?: "",
+                onSave = { newTitle, newNote ->
+                    scope.launch { repository.saveCustomLabel(key, newTitle, newNote) }
+                    editLabelTarget = null
+                    showToast("$entityType label updated")
+                },
+                onResetToDefault = {
+                    scope.launch { repository.clearCustomLabel(key) }
+                    editLabelTarget = null
+                    showToast("Restored original $entityType title")
+                },
+                onDismiss = { editLabelTarget = null }
+            )
+        }
+
+        folderDetailsTarget?.let { (title, rows) ->
+            GroupDetailsDialog(
+                title = title,
+                accent = VioletNeon,
+                rows = rows,
+                onDismiss = { folderDetailsTarget = null }
+            )
+        }
+
+        editLabelTarget?.let { (key, entityType, original) ->
+            val current = customLabels[key]
+            EditCustomLabelDialog(
+                entityTypeLabel = entityType,
+                originalTitle = original,
+                currentCustomTitle = current?.customTitle,
+                currentNote = current?.note ?: "",
+                onSave = { newTitle, newNote ->
+                    scope.launch { repository.saveCustomLabel(key, newTitle, newNote) }
+                    editLabelTarget = null
+                    showToast("$entityType label updated")
+                },
+                onResetToDefault = {
+                    scope.launch { repository.clearCustomLabel(key) }
+                    editLabelTarget = null
+                    showToast("Restored original $entityType title")
+                },
+                onDismiss = { editLabelTarget = null }
+            )
+        }
+
+        folderDetailsTarget?.let { (title, rows) ->
+            GroupDetailsDialog(
+                title = title,
+                accent = VioletNeon,
+                rows = rows,
+                onDismiss = { folderDetailsTarget = null }
             )
         }
 

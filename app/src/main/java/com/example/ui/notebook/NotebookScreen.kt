@@ -30,15 +30,18 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.NoteItem
+import com.example.data.preferences.AuraPreferencesManager
+import com.example.data.preferences.AuraUiSettings
+import com.example.data.preferences.NoteDraft
 import com.example.data.repository.AuraRepository
+import com.example.hisab.HisabShareHelper
 import com.example.ui.components.AuraAccentStrip
 import com.example.ui.components.AuraEmptyStateCard
 import com.example.ui.components.AuraPremiumCard
@@ -85,279 +93,359 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.VioletNeon
 import com.example.util.formatShortDate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun NotebookScreen(
     notes: List<NoteItem>,
     repository: AuraRepository,
-    onOpenDrawer: () -> Unit,
+    preferences: AuraPreferencesManager,
+    uiSettings: AuraUiSettings,
     onCreateNewNote: () -> Unit,
-    onOpenNote: (NoteItem) -> Unit
+    onOpenNote: (NoteItem) -> Unit,
+    onRestoreDraft: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var noteToDelete by remember { mutableStateOf<NoteItem?>(null) }
+    var recoverableDraft by remember { mutableStateOf(preferences.loadNoteDraft()) }
 
-    val filteredNotes = remember(notes, searchQuery) {
-        if (searchQuery.isBlank()) {
+    val filteredNotes = remember(notes, searchQuery, uiSettings.notebookSortOrder) {
+        val q = searchQuery.trim()
+        val matched = if (q.isEmpty()) {
             notes
         } else {
-            val q = searchQuery.trim()
             notes.filter {
                 it.title.contains(q, ignoreCase = true) ||
                     it.content.contains(q, ignoreCase = true)
             }
         }
+        val comparator = when (uiSettings.notebookSortOrder) {
+            "title" -> compareByDescending<NoteItem> { it.isPinned }.thenBy { it.title.lowercase() }
+            "created" -> compareByDescending<NoteItem> { it.isPinned }.thenByDescending { it.createdAt }
+            else -> compareByDescending<NoteItem> { it.isPinned }.thenByDescending { it.updatedAt }
+        }
+        matched.sortedWith(comparator)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        // Header Row
-        Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .fillMaxSize()
+                .padding(horizontal = 14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier.testTag("notebook_menu_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "Open Menu",
-                        tint = TextPrimary
-                    )
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Column {
-                    Text(
-                        text = "Notebook",
-                        color = TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = if (notes.size == 1) "1 saved note" else "${notes.size} saved notes",
-                        color = CyanBright,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            Button(
-                onClick = onCreateNewNote,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CyanNeon,
-                    contentColor = ObsidianBg
-                ),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("new_note_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "New Note",
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("New Note", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-        }
-
-        // Search Box
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = {
-                Text("Search notes by title or text...", color = TextTertiary, fontSize = 13.sp)
-            },
-            leadingIcon = {
-                Icon(Icons.Default.Search, contentDescription = "Search notes", tint = CyanNeon)
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear search", tint = TextSecondary)
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = SurfaceElevated.copy(alpha = 0.85f),
-                unfocusedContainerColor = SurfaceDark.copy(alpha = 0.85f),
-                focusedBorderColor = CyanNeon,
-                unfocusedBorderColor = BorderSubtle,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary,
-                cursorColor = CyanNeon
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp)
-                .testTag("notebook_search_input")
-        )
-
-        if (filteredNotes.isEmpty()) {
-            Box(
+            // Search & Sort Row
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AuraEmptyStateCard(
-                    icon = Icons.AutoMirrored.Filled.Notes,
-                    title = if (searchQuery.isBlank()) "Your Notebook is Empty" else "No Matching Notes",
-                    subtitle = if (searchQuery.isBlank()) {
-                        "Create full-screen notes, ideas, checklists, and lyrics saved securely on your device."
-                    } else {
-                        "No notes matched \"$searchQuery\". Try a different keyword."
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text("Search notes by title or text...", color = TextTertiary, fontSize = 13.sp)
                     },
-                    accentColor = VioletNeon,
-                    actionLabel = if (searchQuery.isBlank()) "Create First Note" else "Clear Search",
-                    onAction = {
-                        if (searchQuery.isBlank()) onCreateNewNote() else searchQuery = ""
-                    }
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = "Search notes", tint = CyanNeon)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search", tint = TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = SurfaceElevated.copy(alpha = 0.85f),
+                        unfocusedContainerColor = SurfaceDark.copy(alpha = 0.85f),
+                        focusedBorderColor = CyanNeon,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = CyanNeon
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("notebook_search_input")
                 )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 110.dp)
-            ) {
-                itemsIndexed(filteredNotes, key = { _, item -> item.id }) { index, note ->
-                    var showMenu by remember { mutableStateOf(false) }
-                    val accent = if (note.isPinned) AmberNeon else auraAccentForIndex(index)
-                    val previewText = note.content
-                        .trim()
-                        .replace(Regex("\\s+"), " ")
-                        .ifEmpty { "No additional text yet. Tap to start writing..." }
 
-                    AuraPremiumCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("note_card_${note.id}"),
-                        accentColor = accent,
-                        isHighlighted = note.isPinned,
-                        showBottomAccentStrip = true,
-                        contentPadding = PaddingValues(14.dp),
-                        onClick = { onOpenNote(note) }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceElevated.copy(alpha = 0.9f),
+                    border = BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            val next = when (uiSettings.notebookSortOrder) {
+                                "updated" -> "title"
+                                "title" -> "created"
+                                else -> "updated"
+                            }
+                            preferences.setNotebookSortOrder(next)
+                            val label = when (next) {
+                                "title" -> "Title (A–Z)"
+                                "created" -> "Newest Created"
+                                else -> "Last Edited"
+                            }
+                            Toast.makeText(context, "Notes sorted by $label", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.testTag("notebook_sort_button")
+                    ) {
+                        Icon(Icons.Default.Sort, contentDescription = "Sort notes", tint = CyanNeon)
+                    }
+                }
+            }
+
+            // Automatic Draft Recovery Banner (if an unsaved draft exists)
+            recoverableDraft?.let { draft ->
+                AuraPremiumCard(
+                    accentColor = AmberNeon,
+                    isHighlighted = true,
+                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .testTag("notebook_draft_recovery_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            AuraAccentStrip(color = accent, height = 38.dp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (note.isPinned) {
-                                        Icon(
-                                            imageVector = Icons.Default.PushPin,
-                                            contentDescription = "Pinned",
-                                            tint = AmberNeon,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = note.title.ifBlank { "Untitled Note" },
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
+                            Icon(
+                                imageVector = Icons.Default.Restore,
+                                contentDescription = "Recovered Draft",
+                                tint = AmberNeon,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
                                 Text(
-                                    text = previewText,
-                                    color = TextSecondary,
+                                    text = "Unsaved Draft Recovered",
+                                    color = TextPrimary,
                                     fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    maxLines = 3,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = draft.title.ifBlank { draft.content.take(40) },
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Edited ${formatShortDate(note.updatedAt)}",
-                                        color = TextTertiary,
-                                        fontSize = 11.sp
-                                    )
-                                    val wordCount = note.content.trim()
-                                        .split(Regex("\\s+"))
-                                        .count { it.isNotBlank() }
-                                    AuraStatBadge(
-                                        text = if (wordCount == 1) "1 word" else "$wordCount words",
-                                        accentColor = accent
-                                    )
-                                }
                             }
-
-                            Box {
-                                IconButton(
-                                    onClick = { showMenu = true },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MoreVert,
-                                        contentDescription = "Note options",
-                                        tint = TextSecondary
-                                    )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = {
+                                    preferences.clearNoteDraft()
+                                    recoverableDraft = null
                                 }
-                                DropdownMenu(
-                                    expanded = showMenu,
-                                    onDismissRequest = { showMenu = false },
-                                    modifier = Modifier.background(SurfaceElevated)
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Open & Edit", color = TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.Edit, null, tint = CyanNeon) },
-                                        onClick = {
-                                            showMenu = false
-                                            onOpenNote(note)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (note.isPinned) "Unpin Note" else "Pin to Top",
-                                                color = TextPrimary
+                            ) {
+                                Text("Discard", color = RoseNeon, fontSize = 11.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    recoverableDraft = null
+                                    onRestoreDraft()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AmberNeon,
+                                    contentColor = ObsidianBg
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Restore", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filteredNotes.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AuraEmptyStateCard(
+                        icon = Icons.AutoMirrored.Filled.Notes,
+                        title = if (searchQuery.isBlank()) "Your Notebook is Empty" else "No Matching Notes",
+                        subtitle = if (searchQuery.isBlank()) {
+                            "Tap the + New Note button below to write full-screen notes, checklists, and ideas with automatic draft recovery."
+                        } else {
+                            "No notes matched \"$searchQuery\". Try a different keyword."
+                        },
+                        accentColor = VioletNeon,
+                        actionLabel = if (searchQuery.isBlank()) "Create First Note" else "Clear Search",
+                        onAction = {
+                            if (searchQuery.isBlank()) onCreateNewNote() else searchQuery = ""
+                        }
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 140.dp)
+                ) {
+                    itemsIndexed(filteredNotes, key = { _, item -> item.id }) { index, note ->
+                        var showMenu by remember { mutableStateOf(false) }
+                        val accent = if (note.isPinned) AmberNeon else auraAccentForIndex(index)
+                        val previewText = remember(note.content) {
+                            note.content
+                                .trim()
+                                .replace(Regex("\\s+"), " ")
+                                .ifEmpty { "No additional text yet. Tap to start writing..." }
+                        }
+                        val wordCount = remember(note.content) {
+                            note.content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+                        }
+
+                        AuraPremiumCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("note_card_${note.id}"),
+                            accentColor = accent,
+                            isHighlighted = note.isPinned,
+                            showBottomAccentStrip = true,
+                            contentPadding = PaddingValues(14.dp),
+                            onClick = { onOpenNote(note) }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                AuraAccentStrip(color = accent, height = 38.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (note.isPinned) {
+                                            Icon(
+                                                imageVector = Icons.Default.PushPin,
+                                                contentDescription = "Pinned",
+                                                tint = AmberNeon,
+                                                modifier = Modifier.size(14.dp)
                                             )
-                                        },
-                                        leadingIcon = { Icon(Icons.Default.PushPin, null, tint = AmberNeon) },
-                                        onClick = {
-                                            showMenu = false
-                                            scope.launch { repository.toggleNotePin(note) }
                                         }
+                                        Text(
+                                            text = note.title.ifBlank { "Untitled Note" },
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = previewText,
+                                        color = TextSecondary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Delete Note", color = RoseNeon) },
-                                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = RoseNeon) },
-                                        onClick = {
-                                            showMenu = false
-                                            noteToDelete = note
-                                        }
-                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Edited ${formatShortDate(note.updatedAt)}",
+                                            color = TextTertiary,
+                                            fontSize = 11.sp
+                                        )
+                                        AuraStatBadge(
+                                            text = if (wordCount == 1) "1 word" else "$wordCount words",
+                                            accentColor = accent
+                                        )
+                                    }
+                                }
+
+                                Box {
+                                    IconButton(
+                                        onClick = { showMenu = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("note_menu_${note.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreVert,
+                                            contentDescription = "Note options",
+                                            tint = TextSecondary
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showMenu,
+                                        onDismissRequest = { showMenu = false },
+                                        modifier = Modifier.background(SurfaceElevated)
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Edit Note", color = TextPrimary) },
+                                            leadingIcon = { Icon(Icons.Default.Edit, null, tint = CyanNeon) },
+                                            onClick = {
+                                                showMenu = false
+                                                onOpenNote(note)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Share Note", color = TextPrimary) },
+                                            leadingIcon = { Icon(Icons.Default.Share, null, tint = EmeraldNeon) },
+                                            onClick = {
+                                                showMenu = false
+                                                val shareBody = buildString {
+                                                    appendLine(note.title.ifBlank { "Untitled Note" })
+                                                    appendLine()
+                                                    append(note.content)
+                                                }
+                                                HisabShareHelper.sharePlainText(
+                                                    context,
+                                                    note.title.ifBlank { "Aura Player Note" },
+                                                    shareBody
+                                                )
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (note.isPinned) "Unpin Note" else "Pin to Top",
+                                                    color = TextPrimary
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Default.PushPin, null, tint = AmberNeon) },
+                                            onClick = {
+                                                showMenu = false
+                                                scope.launch { repository.toggleNotePin(note) }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete Note", color = RoseNeon) },
+                                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = RoseNeon) },
+                                            onClick = {
+                                                showMenu = false
+                                                noteToDelete = note
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -365,6 +453,28 @@ fun NotebookScreen(
                 }
             }
         }
+
+        // Bottom-Right Floating Action Button — exclusively inside Notebook (never in My Hisab)
+        ExtendedFloatingActionButton(
+            onClick = onCreateNewNote,
+            containerColor = CyanNeon,
+            contentColor = ObsidianBg,
+            shape = RoundedCornerShape(16.dp),
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Create New Note",
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            text = {
+                Text("New Note", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = 92.dp)
+                .testTag("notebook_fab_new_note")
+        )
     }
 
     noteToDelete?.let { target ->
@@ -402,41 +512,68 @@ fun NotebookScreen(
 
 /**
  * Dedicated full-screen Note Editor with Title field, full-height scrollable multiline body,
- * IME/keyboard safe insets, Save & Back controls, and unsaved-changes confirmation dialog.
+ * IME/keyboard safe insets, automatic draft recovery, Share, Pin, Save & Back controls.
  */
 @Composable
 fun NoteEditorScreen(
     existingNote: NoteItem?,
+    initialDraft: NoteDraft? = null,
     repository: AuraRepository,
+    preferences: AuraPreferencesManager,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val initialTitle = remember(existingNote?.id) { existingNote?.title ?: "" }
-    val initialContent = remember(existingNote?.id) { existingNote?.content ?: "" }
-    val initialPinned = remember(existingNote?.id) { existingNote?.isPinned ?: false }
+    val effectiveNoteId = existingNote?.id ?: initialDraft?.noteId
+    val initialTitle = remember(effectiveNoteId, initialDraft?.savedAt) {
+        initialDraft?.title ?: existingNote?.title ?: ""
+    }
+    val initialContent = remember(effectiveNoteId, initialDraft?.savedAt) {
+        initialDraft?.content ?: existingNote?.content ?: ""
+    }
+    val initialPinned = remember(effectiveNoteId, initialDraft?.savedAt) {
+        initialDraft?.isPinned ?: existingNote?.isPinned ?: false
+    }
 
-    var title by remember(existingNote?.id) { mutableStateOf(initialTitle) }
-    var content by remember(existingNote?.id) { mutableStateOf(initialContent) }
-    var isPinned by remember(existingNote?.id) { mutableStateOf(initialPinned) }
+    var title by remember(effectiveNoteId, initialDraft?.savedAt) { mutableStateOf(initialTitle) }
+    var content by remember(effectiveNoteId, initialDraft?.savedAt) { mutableStateOf(initialContent) }
+    var isPinned by remember(effectiveNoteId, initialDraft?.savedAt) { mutableStateOf(initialPinned) }
     var showDiscardDialog by remember { mutableStateOf(false) }
 
-    val hasUnsavedChanges = title != initialTitle || content != initialContent || isPinned != initialPinned
+    val hasUnsavedChanges = initialDraft != null ||
+        title != (existingNote?.title ?: "") ||
+        content != (existingNote?.content ?: "") ||
+        isPinned != (existingNote?.isPinned ?: false)
+
+    // Automatic local draft recovery (debounced so typing stays ultra smooth at 90 FPS)
+    LaunchedEffect(title, content, isPinned) {
+        if (hasUnsavedChanges && (title.isNotBlank() || content.isNotBlank())) {
+            delay(450)
+            preferences.saveNoteDraft(
+                noteId = effectiveNoteId,
+                title = title,
+                content = content,
+                isPinned = isPinned
+            )
+        }
+    }
 
     fun saveAndExit() {
         if (title.isBlank() && content.isBlank()) {
+            preferences.clearNoteDraft()
             Toast.makeText(context, "Empty note discarded", Toast.LENGTH_SHORT).show()
             onClose()
             return
         }
         scope.launch {
             repository.saveNote(
-                existingId = existingNote?.id,
+                existingId = effectiveNoteId,
                 title = title,
                 content = content,
                 isPinned = isPinned
             )
+            preferences.clearNoteDraft()
             Toast.makeText(context, "Note saved", Toast.LENGTH_SHORT).show()
             onClose()
         }
@@ -446,6 +583,7 @@ fun NoteEditorScreen(
         if (hasUnsavedChanges) {
             showDiscardDialog = true
         } else {
+            preferences.clearNoteDraft()
             onClose()
         }
     }
@@ -487,7 +625,7 @@ fun NoteEditorScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         IconButton(
                             onClick = { requestBack() },
                             modifier = Modifier.testTag("note_editor_back_button")
@@ -501,14 +639,14 @@ fun NoteEditorScreen(
                         Spacer(modifier = Modifier.width(4.dp))
                         Column {
                             Text(
-                                text = if (existingNote == null) "New Note" else "Edit Note",
+                                text = if (effectiveNoteId == null) "New Note" else "Edit Note",
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
                             )
                             Text(
                                 text = when {
-                                    hasUnsavedChanges -> "Unsaved changes"
+                                    hasUnsavedChanges -> "Auto-draft active"
                                     existingNote != null -> "Edited ${formatShortDate(existingNote.updatedAt)}"
                                     else -> "Full-screen Notebook Editor"
                                 },
@@ -520,6 +658,23 @@ fun NoteEditorScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
+                            onClick = {
+                                val text = buildString {
+                                    appendLine(title.ifBlank { "Untitled Note" })
+                                    appendLine()
+                                    append(content)
+                                }
+                                HisabShareHelper.sharePlainText(context, title.ifBlank { "Aura Note" }, text)
+                            },
+                            modifier = Modifier.testTag("note_editor_share_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share note",
+                                tint = CyanBright
+                            )
+                        }
+                        IconButton(
                             onClick = { isPinned = !isPinned },
                             modifier = Modifier.testTag("note_editor_pin_button")
                         ) {
@@ -529,7 +684,7 @@ fun NoteEditorScreen(
                                 tint = if (isPinned) AmberNeon else TextSecondary
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                         Button(
                             onClick = { saveAndExit() },
                             colors = ButtonDefaults.buttonColors(
@@ -599,7 +754,6 @@ fun NoteEditorScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Full-screen multiline note writing area
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -615,7 +769,9 @@ fun NoteEditorScreen(
                     letterSpacing = 1.2.sp
                 )
                 val charCount = content.length
-                val wordCount = content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+                val wordCount = remember(content) {
+                    content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+                }
                 Text(
                     text = "$wordCount words • $charCount chars",
                     color = TextTertiary,
@@ -691,6 +847,7 @@ fun NoteEditorScreen(
                     TextButton(
                         onClick = {
                             showDiscardDialog = false
+                            preferences.clearNoteDraft()
                             onClose()
                         }
                     ) {

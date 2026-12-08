@@ -7,8 +7,14 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import com.example.data.local.AuraDatabase
+import com.example.data.model.CustomLabelEntity
+import com.example.data.model.HisabCustomerEntity
+import com.example.data.model.HisabReminderEntity
+import com.example.data.model.HisabTransactionEntity
 import com.example.data.model.MediaItem
 import com.example.data.model.NoteItem
+import com.example.data.model.PlaylistEntity
+import com.example.data.model.PlaylistTrackCrossRef
 import com.example.data.model.VaultItem
 import com.example.util.MediaPermissions
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +29,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -38,11 +46,24 @@ data class MediaScanStatus(
     val lastScannedVideoCount: Int = 0
 )
 
+data class LocalStorageSummary(
+    val databaseBytes: Long,
+    val audioCount: Int,
+    val videoCount: Int,
+    val noteCount: Int,
+    val vaultCount: Int,
+    val customerCount: Int,
+    val transactionCount: Int
+)
+
 class AuraRepository(private val context: Context) {
     private val database = AuraDatabase.getDatabase(context)
     private val mediaDao = database.mediaDao()
     private val vaultDao = database.vaultDao()
     private val noteDao = database.noteDao()
+    private val playlistDao = database.playlistDao()
+    private val customLabelDao = database.customLabelDao()
+    private val hisabDao = database.hisabDao()
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val scanMutex = Mutex()
 
@@ -52,6 +73,12 @@ class AuraRepository(private val context: Context) {
     val videos: Flow<List<MediaItem>> = mediaDao.getMediaByType("video")
     val allVaultItems: Flow<List<VaultItem>> = vaultDao.getAllVaultItems()
     val allNotes: Flow<List<NoteItem>> = noteDao.getAllNotes()
+    val allPlaylists: Flow<List<PlaylistEntity>> = playlistDao.getAllPlaylists()
+    val allPlaylistTracks: Flow<List<PlaylistTrackCrossRef>> = playlistDao.getAllPlaylistTracks()
+    val allCustomLabels: Flow<List<CustomLabelEntity>> = customLabelDao.getAllCustomLabels()
+    val allHisabCustomers: Flow<List<HisabCustomerEntity>> = hisabDao.getAllCustomers()
+    val allHisabTransactions: Flow<List<HisabTransactionEntity>> = hisabDao.getAllTransactions()
+    val allHisabReminders: Flow<List<HisabReminderEntity>> = hisabDao.getAllReminders()
 
     private val _scanStatus = MutableStateFlow(MediaScanStatus())
     val scanStatus: StateFlow<MediaScanStatus> = _scanStatus.asStateFlow()
@@ -62,7 +89,6 @@ class AuraRepository(private val context: Context) {
     init {
         repoScope.launch {
             try {
-                // Ensure no legacy sample tracks or legacy camera recordings remain in Room.
                 mediaDao.deleteSampleAndLegacyCameraMedia()
             } catch (e: Exception) {
                 Log.w("AuraRepository", "Cleanup warning: ${e.message}")
@@ -136,7 +162,6 @@ class AuraRepository(private val context: Context) {
                     mediaDao.insertAll(merged)
                 }
 
-                // Remove stale device entries that were deleted from storage on the phone
                 val staleIds = mutableListOf<String>()
                 if (hasAudioPerm) {
                     val liveAudioIds = discoveredAudio.values.map { it.id }.toSet()
@@ -481,8 +506,8 @@ class AuraRepository(private val context: Context) {
     private fun formatCameraDateTitle(prefix: String, raw: String, addedAtMs: Long): String {
         val match = RAW_CAMERA_DATE_EXTRACT.find(raw)
         if (match != null) {
-            val datePart = match.groupValues[1] // YYYYMMDD
-            val timePart = match.groupValues[2] // HHMMSS
+            val datePart = match.groupValues[1]
+            val timePart = match.groupValues[2]
             if (datePart.length == 8 && timePart.length >= 4) {
                 val yyyy = datePart.substring(0, 4)
                 val mm = datePart.substring(4, 6)
@@ -580,54 +605,254 @@ class AuraRepository(private val context: Context) {
         }
     }
 
-    suspend fun toggleFavorite(mediaId: String, isFavorite: Boolean) {
+    suspend fun toggleFavorite(mediaId: String, isFavorite: Boolean) = withContext(Dispatchers.IO) {
         mediaDao.updateFavorite(mediaId, isFavorite)
     }
 
-    suspend fun insertMedia(item: MediaItem) {
+    suspend fun insertMedia(item: MediaItem) = withContext(Dispatchers.IO) {
         mediaDao.insert(item)
     }
 
-    suspend fun deleteMedia(id: String) {
+    suspend fun deleteMedia(id: String) = withContext(Dispatchers.IO) {
         mediaDao.deleteById(id)
     }
 
-    suspend fun updateMedia(item: MediaItem) {
+    suspend fun updateMedia(item: MediaItem) = withContext(Dispatchers.IO) {
         mediaDao.update(item)
     }
 
-    // --- Notebook CRUD ---
-    suspend fun saveNote(existingId: String?, title: String, content: String, isPinned: Boolean = false): NoteItem {
+    // --- Playlists CRUD ---
+    suspend fun createPlaylist(name: String, description: String = ""): PlaylistEntity = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        val cleanTitle = title.trim().ifEmpty { "Untitled Note" }
-        val existing = existingId?.let { noteDao.getNoteById(it) }
-        val note = if (existing != null) {
-            existing.copy(
-                title = cleanTitle,
-                content = content,
-                updatedAt = now,
-                isPinned = isPinned
-            )
-        } else {
-            NoteItem(
-                id = "note-${UUID.randomUUID()}",
-                title = cleanTitle,
-                content = content,
-                createdAt = now,
-                updatedAt = now,
-                isPinned = isPinned
-            )
-        }
-        noteDao.insert(note)
-        return note
+        val playlist = PlaylistEntity(
+            id = "pl-${UUID.randomUUID()}",
+            name = name.trim().ifEmpty { "My Playlist" },
+            description = description.trim(),
+            createdAt = now,
+            updatedAt = now
+        )
+        playlistDao.upsertPlaylist(playlist)
+        playlist
     }
 
-    suspend fun deleteNote(id: String) {
+    suspend fun updatePlaylist(playlist: PlaylistEntity, newName: String, newDescription: String) = withContext(Dispatchers.IO) {
+        playlistDao.upsertPlaylist(
+            playlist.copy(
+                name = newName.trim().ifEmpty { playlist.name },
+                description = newDescription.trim(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        playlistDao.deletePlaylist(playlistId)
+    }
+
+    suspend fun addTrackToPlaylist(playlistId: String, mediaId: String) = withContext(Dispatchers.IO) {
+        playlistDao.addTrackToPlaylist(
+            PlaylistTrackCrossRef(
+                playlistId = playlistId,
+                mediaId = mediaId,
+                addedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun removeTrackFromPlaylist(playlistId: String, mediaId: String) = withContext(Dispatchers.IO) {
+        playlistDao.removeTrackFromPlaylist(playlistId, mediaId)
+    }
+
+    // --- Safe Custom Display Labels (Music, Videos, Folders, Artists, Albums) ---
+    suspend fun saveCustomLabel(targetKey: String, customTitle: String, note: String = "") = withContext(Dispatchers.IO) {
+        val trimmed = customTitle.trim()
+        if (trimmed.isEmpty()) {
+            customLabelDao.deleteLabel(targetKey)
+        } else {
+            customLabelDao.upsertLabel(
+                CustomLabelEntity(
+                    targetKey = targetKey,
+                    customTitle = trimmed,
+                    note = note.trim(),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun clearCustomLabel(targetKey: String) = withContext(Dispatchers.IO) {
+        customLabelDao.deleteLabel(targetKey)
+    }
+
+    // --- Notebook CRUD ---
+    suspend fun saveNote(existingId: String?, title: String, content: String, isPinned: Boolean = false): NoteItem =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val cleanTitle = title.trim().ifEmpty { "Untitled Note" }
+            val existing = existingId?.let { noteDao.getNoteById(it) }
+            val note = if (existing != null) {
+                existing.copy(
+                    title = cleanTitle,
+                    content = content,
+                    updatedAt = now,
+                    isPinned = isPinned
+                )
+            } else {
+                NoteItem(
+                    id = "note-${UUID.randomUUID()}",
+                    title = cleanTitle,
+                    content = content,
+                    createdAt = now,
+                    updatedAt = now,
+                    isPinned = isPinned
+                )
+            }
+            noteDao.insert(note)
+            note
+        }
+
+    suspend fun deleteNote(id: String) = withContext(Dispatchers.IO) {
         noteDao.deleteById(id)
     }
 
-    suspend fun toggleNotePin(note: NoteItem) {
+    suspend fun toggleNotePin(note: NoteItem) = withContext(Dispatchers.IO) {
         noteDao.update(note.copy(isPinned = !note.isPinned))
+    }
+
+    // --- My Hisab Ledger CRUD (Zero PII logging) ---
+    fun getTransactionsForCustomer(customerId: String): Flow<List<HisabTransactionEntity>> =
+        hisabDao.getTransactionsForCustomer(customerId)
+
+    suspend fun getTransactionsForCustomerChronological(customerId: String): List<HisabTransactionEntity> =
+        withContext(Dispatchers.IO) { hisabDao.getTransactionsForCustomerChronological(customerId) }
+
+    suspend fun findHisabCustomerByNormalizedPhone(normalizedPhone: String): HisabCustomerEntity? =
+        withContext(Dispatchers.IO) { hisabDao.findCustomerByNormalizedPhone(normalizedPhone) }
+
+    suspend fun saveHisabCustomer(customer: HisabCustomerEntity): HisabCustomerEntity = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val updated = customer.copy(updatedAt = now)
+        hisabDao.upsertCustomer(updated)
+        updated
+    }
+
+    suspend fun deleteHisabCustomer(customerId: String) = withContext(Dispatchers.IO) {
+        hisabDao.deleteCustomerById(customerId)
+    }
+
+    suspend fun saveHisabTransaction(transaction: HisabTransactionEntity): HisabTransactionEntity = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val saved = transaction.copy(updatedAt = now)
+        hisabDao.upsertTransaction(saved)
+        hisabDao.touchCustomerUpdatedAt(saved.customerId, now)
+        saved
+    }
+
+    suspend fun deleteHisabTransaction(transactionId: String, customerId: String) = withContext(Dispatchers.IO) {
+        hisabDao.deleteTransactionById(transactionId)
+        hisabDao.touchCustomerUpdatedAt(customerId, System.currentTimeMillis())
+    }
+
+    suspend fun saveHisabReminder(reminder: HisabReminderEntity): HisabReminderEntity = withContext(Dispatchers.IO) {
+        hisabDao.upsertReminder(reminder)
+        reminder
+    }
+
+    suspend fun markHisabReminderCompleted(reminderId: String, completed: Boolean = true) = withContext(Dispatchers.IO) {
+        hisabDao.setReminderCompleted(reminderId, completed)
+    }
+
+    suspend fun deleteHisabReminder(reminderId: String) = withContext(Dispatchers.IO) {
+        hisabDao.deleteReminderById(reminderId)
+    }
+
+    suspend fun getLocalStorageSummary(): LocalStorageSummary = withContext(Dispatchers.IO) {
+        val dbFile = context.getDatabasePath("aura_player.db")
+        val dbSize = if (dbFile.exists()) dbFile.length() else 0L
+        val media = mediaDao.getAllMediaSnapshot()
+        val notes = noteDao.getAllNotesSnapshot()
+        val vault = vaultDao.getAllVaultItemsSnapshot()
+        val customers = hisabDao.getAllCustomersSnapshot()
+        val transactions = hisabDao.getAllTransactionsSnapshot()
+        LocalStorageSummary(
+            databaseBytes = dbSize,
+            audioCount = media.count { it.type == "audio" },
+            videoCount = media.count { it.type == "video" },
+            noteCount = notes.size,
+            vaultCount = vault.size,
+            customerCount = customers.size,
+            transactionCount = transactions.size
+        )
+    }
+
+    /**
+     * Generates a local offline JSON backup containing Notebook notes and My Hisab customers/transactions.
+     */
+    suspend fun exportNotebookAndHisabBackupJson(): File = withContext(Dispatchers.IO) {
+        val notes = noteDao.getAllNotesSnapshot()
+        val customers = hisabDao.getAllCustomersSnapshot()
+        val transactions = hisabDao.getAllTransactionsSnapshot()
+
+        val root = JSONObject().apply {
+            put("app", "Aura Player")
+            put("schemaVersion", 3)
+            put("exportedAt", System.currentTimeMillis())
+
+            val notesArr = JSONArray()
+            notes.forEach { n ->
+                notesArr.put(
+                    JSONObject().apply {
+                        put("id", n.id)
+                        put("title", n.title)
+                        put("content", n.content)
+                        put("isPinned", n.isPinned)
+                        put("createdAt", n.createdAt)
+                        put("updatedAt", n.updatedAt)
+                    }
+                )
+            }
+            put("notes", notesArr)
+
+            val custArr = JSONArray()
+            customers.forEach { c ->
+                custArr.put(
+                    JSONObject().apply {
+                        put("id", c.id)
+                        put("name", c.name)
+                        put("phone", c.phone)
+                        put("address", c.address)
+                        put("notes", c.notes)
+                        put("customerType", c.customerType)
+                        put("category", c.category)
+                        put("openingBalancePaise", c.openingBalancePaise)
+                        put("createdAt", c.createdAt)
+                        put("updatedAt", c.updatedAt)
+                    }
+                )
+            }
+            put("hisabCustomers", custArr)
+
+            val txArr = JSONArray()
+            transactions.forEach { t ->
+                txArr.put(
+                    JSONObject().apply {
+                        put("id", t.id)
+                        put("customerId", t.customerId)
+                        put("amountPaise", t.amountPaise)
+                        put("type", t.type)
+                        put("description", t.description)
+                        put("timestamp", t.timestamp)
+                    }
+                )
+            }
+            put("hisabTransactions", txArr)
+        }
+
+        val backupDir = File(context.cacheDir, "hisab_pdfs").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val outFile = File(backupDir, "AuraPlayer_Backup_$stamp.json")
+        outFile.writeText(root.toString(2), Charsets.UTF_8)
+        outFile
     }
 
     // --- SHA-256 PIN Security Implementation ---
@@ -644,7 +869,7 @@ class AuraRepository(private val context: Context) {
         return inputHash == storedHash || inputPin == storedHash
     }
 
-    suspend fun lockVideoToVault(video: MediaItem, pin: String): VaultItem {
+    suspend fun lockVideoToVault(video: MediaItem, pin: String): VaultItem = withContext(Dispatchers.IO) {
         val existingVault = allVaultItems.first()
         val nextNumber = existingVault.size + 1
         val hashedPin = if (pin.isNotEmpty()) hashPin(pin) else null
@@ -666,10 +891,10 @@ class AuraRepository(private val context: Context) {
         )
         vaultDao.insert(vaultItem)
         mediaDao.deleteById(video.id)
-        return vaultItem
+        vaultItem
     }
 
-    suspend fun unlockAndRestoreVideo(vaultItem: VaultItem): MediaItem {
+    suspend fun unlockAndRestoreVideo(vaultItem: VaultItem): MediaItem = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val restoredMedia = MediaItem(
             id = vaultItem.originalMediaId ?: "restored-$now",
@@ -686,10 +911,10 @@ class AuraRepository(private val context: Context) {
         )
         mediaDao.insert(restoredMedia)
         vaultDao.deleteById(vaultItem.id)
-        return restoredMedia
+        restoredMedia
     }
 
-    suspend fun insertVaultItem(item: VaultItem) {
+    suspend fun insertVaultItem(item: VaultItem) = withContext(Dispatchers.IO) {
         val secureItem = if (!item.lockPin.isNullOrEmpty() && item.lockPin.length < 64) {
             item.copy(lockPin = hashPin(item.lockPin))
         } else {
@@ -698,11 +923,11 @@ class AuraRepository(private val context: Context) {
         vaultDao.insert(secureItem)
     }
 
-    suspend fun deleteVaultItem(id: String) {
+    suspend fun deleteVaultItem(id: String) = withContext(Dispatchers.IO) {
         vaultDao.deleteById(id)
     }
 
-    suspend fun updateVaultItem(item: VaultItem) {
+    suspend fun updateVaultItem(item: VaultItem) = withContext(Dispatchers.IO) {
         val secureItem = if (!item.lockPin.isNullOrEmpty() && item.lockPin.length < 64) {
             item.copy(lockPin = hashPin(item.lockPin))
         } else {

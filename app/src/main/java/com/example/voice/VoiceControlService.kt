@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -32,6 +33,7 @@ class VoiceControlService : Service() {
         get() = (application as AuraApplication).voiceControlManager
 
     private var notificationManager: NotificationManager? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -90,12 +92,15 @@ class VoiceControlService : Service() {
 
         if (!engineStarted) {
             stopAndCleanup()
+        } else {
+            acquireWakeLockSafely()
         }
 
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        releaseWakeLockSafely()
         voiceManager.onServiceDestroyed()
         super.onDestroy()
     }
@@ -103,11 +108,35 @@ class VoiceControlService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun stopAndCleanup() {
+        releaseWakeLockSafely()
         voiceManager.onServiceDestroyed()
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {}
         stopSelf()
+    }
+
+    private fun acquireWakeLockSafely() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AuraPlayer:JarvisOfflineKws").apply {
+                setReferenceCounted(false)
+                // Re-acquired per session with 6-hour safety ceiling
+                acquire(6L * 60L * 60L * 1000L)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Partial WakeLock unavailable: ${e.message}")
+        }
+    }
+
+    private fun releaseWakeLockSafely() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {}
+        wakeLock = null
     }
 
     private fun ensureNotificationChannel() {
