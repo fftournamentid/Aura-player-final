@@ -1,7 +1,6 @@
 package com.example.ui.notebook
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -36,21 +37,13 @@ import com.example.data.preferences.AuraPreferencesManager
 import com.example.data.preferences.AuraUiSettings
 import com.example.data.repository.AuraRepository
 import com.example.ui.hisab.HisabDashboardScreen
-import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.CyanBright
-import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.EmeraldNeon
-import com.example.ui.theme.SurfaceDark
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalAuraPalette
 
 /**
  * Clean dual-section hub inside the Notebook tab:
  *   LEFT  : Notebook (personal full-screen notes, draft recovery, bottom-right FAB)
  *   RIGHT : My Hisab (independent digital credit ledger, PDF statements, WhatsApp/SMS reminders)
- *
- * The two UIs and their action FABs remain completely separate and never mix.
  */
 @Composable
 fun NotebookHubScreen(
@@ -67,37 +60,43 @@ fun NotebookHubScreen(
     onOpenHisabCustomer: (String) -> Unit,
     onRequestNotificationPermission: (onResult: (Boolean) -> Unit) -> Unit
 ) {
+    val palette = LocalAuraPalette.current
     val isHisab = activeSection == "hisab"
+    val hisabAccent = if (palette.isLight) Color(0xFF047857) else EmeraldNeon
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Unified Top Header + Independent Left/Right Section Switcher
+        // Compact Unified Top Header + Independent Left/Right Section Switcher (reserves end space for QR pin)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 52.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("notebook_hub_menu_button")
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("notebook_hub_menu_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Menu,
                             contentDescription = "Open Menu",
-                            tint = TextPrimary
+                            tint = palette.textPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
                             text = if (isHisab) "My Hisab" else "Notebook",
-                            color = TextPrimary,
-                            fontSize = 21.sp,
+                            color = palette.textPrimary,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
@@ -106,7 +105,7 @@ fun NotebookHubScreen(
                             } else {
                                 if (notes.size == 1) "1 saved note" else "${notes.size} saved notes"
                             },
-                            color = if (isHisab) EmeraldNeon else CyanBright,
+                            color = if (isHisab) hisabAccent else palette.primaryAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -114,26 +113,26 @@ fun NotebookHubScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Clean Top Segmented Toggle: LEFT: Notebook | RIGHT: My Hisab
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = SurfaceDark.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, BorderSubtle),
+                shape = RoundedCornerShape(13.dp),
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.borderSubtle),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     HubSegmentButton(
                         label = "Notebook",
                         icon = Icons.AutoMirrored.Filled.Notes,
                         selected = !isHisab,
-                        accent = CyanNeon,
+                        accent = palette.primaryAccent,
                         testTag = "hub_tab_notebook",
                         onClick = { onSectionChange("notebook") },
                         modifier = Modifier.weight(1f)
@@ -142,7 +141,7 @@ fun NotebookHubScreen(
                         label = "My Hisab",
                         icon = Icons.Default.AccountBalanceWallet,
                         selected = isHisab,
-                        accent = EmeraldNeon,
+                        accent = hisabAccent,
                         testTag = "hub_tab_my_hisab",
                         onClick = { onSectionChange("hisab") },
                         modifier = Modifier.weight(1f)
@@ -182,39 +181,41 @@ fun NotebookHubScreen(
 @Composable
 private fun HubSegmentButton(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
-    accent: androidx.compose.ui.graphics.Color,
+    accent: Color,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalAuraPalette.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) accent.copy(alpha = 0.2f) else SurfaceElevated.copy(alpha = 0.25f),
-        border = if (selected) BorderStroke(1.2.dp, accent) else null,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.65f)) else null,
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) accent else TextSecondary,
-                modifier = Modifier.size(18.dp)
+                tint = if (selected) accent else palette.textSecondary,
+                modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                color = if (selected) accent else TextSecondary,
-                fontSize = 13.sp,
+                color = if (selected) accent else palette.textSecondary,
+                fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             )
         }

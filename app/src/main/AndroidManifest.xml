@@ -41,9 +41,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="com.example"
-                    android:path="/oauth2redirect" />
+                <data android:scheme="com.example" />
             </intent-filter>
         </activity>
         <service

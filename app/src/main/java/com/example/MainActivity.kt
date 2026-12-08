@@ -353,6 +353,7 @@ fun AuraMainApp(
 
     // Fullscreen Modals & Flows
     var playingVideoItem by remember { mutableStateOf<MediaItem?>(null) }
+    var playingVideoQueue by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isNoteEditorOpen by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<NoteItem?>(null) }
     var editingDraft by remember { mutableStateOf<NoteDraft?>(null) }
@@ -712,8 +713,9 @@ fun AuraMainApp(
                                     },
                                     onOpenAppSettings = { MediaPermissions.openAppSettings(context) },
                                     onOpenSidebar = { scope.launch { drawerState.open() } },
-                                    onPlayVideo = { video ->
+                                    onPlayVideo = { video, queue ->
                                         player.pause()
+                                        playingVideoQueue = queue
                                         playingVideoItem = video
                                     },
                                     onNavigateToVault = { currentTab = "vault" },
@@ -765,6 +767,7 @@ fun AuraMainApp(
                                     onNavigateToVideo = { currentTab = "video" },
                                     onPlayRestoredVideo = { video ->
                                         player.pause()
+                                        playingVideoQueue = listOf(video)
                                         playingVideoItem = video
                                     },
                                     onSectionKeyChanged = { key -> subSectionCursorKey = key }
@@ -829,9 +832,9 @@ fun AuraMainApp(
                 if (!isFullScreenOverlayOpen && !playerState.isFullPlayerOpen && playingVideoItem == null) {
                     Surface(
                         shape = RoundedCornerShape(13.dp),
-                        color = SurfaceElevated.copy(alpha = 0.94f),
-                        border = BorderStroke(1.2.dp, CyanNeon.copy(alpha = 0.72f)),
-                        shadowElevation = 6.dp,
+                        color = palette.surface.copy(alpha = 0.96f),
+                        border = BorderStroke(1.2.dp, palette.primaryAccent.copy(alpha = 0.68f)),
+                        shadowElevation = 4.dp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .statusBarsPadding()
@@ -848,14 +851,14 @@ fun AuraMainApp(
                             Icon(
                                 imageVector = Icons.Default.QrCode2,
                                 contentDescription = "Open QR Code Studio",
-                                tint = CyanNeon,
+                                tint = palette.primaryAccent,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                 }
 
-                // Draggable Floating Music Bubble
+                // Draggable Floating Music Bubble (with modern bottom-center drag-to-dismiss)
                 AnimatedVisibility(
                     visible = showFloatingBubble,
                     enter = scaleIn(initialScale = 0.65f) + fadeIn(),
@@ -868,6 +871,7 @@ fun AuraMainApp(
                         reducedMotion = uiSettings.reducedMotion,
                         savedXFraction = uiSettings.bubbleXFraction,
                         savedYFraction = uiSettings.bubbleYFraction,
+                        hapticEnabled = uiSettings.hapticFeedbackEnabled,
                         onPositionSaved = { xFrac, yFrac ->
                             preferences.saveBubblePosition(xFrac, yFrac)
                         },
@@ -939,10 +943,16 @@ fun AuraMainApp(
                 playingVideoItem?.let { video ->
                     VideoPlayerDialog(
                         video = video,
-                        onClose = { playingVideoItem = null },
-                        onSaveProgress = { _, sec ->
+                        videoQueue = playingVideoQueue.ifEmpty { listOf(video) },
+                        onSelectVideo = { nextVideo -> playingVideoItem = nextVideo },
+                        onClose = {
+                            playingVideoItem = null
+                            playingVideoQueue = emptyList()
+                        },
+                        onSaveProgress = { videoId, sec ->
+                            val target = playingVideoQueue.firstOrNull { it.id == videoId } ?: video
                             scope.launch {
-                                repository.updateMedia(video.copy(lastPlayedPosition = sec))
+                                repository.updateMedia(target.copy(lastPlayedPosition = sec))
                             }
                         }
                     )

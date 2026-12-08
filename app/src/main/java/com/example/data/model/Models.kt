@@ -250,10 +250,21 @@ val DEFAULT_EQUALIZER_PRESETS = listOf(
 enum class AppTheme(
     val displayName: String,
     val subtitle: String,
-    val badgeTag: String
+    val badgeTag: String,
+    val isSimplePreset: Boolean = false
 ) {
-    AURORA_GLOW("Aurora Glow", "Northern teal & emerald ribbons", "Aurora"),
+    // Clean, Simple Professional Presets (no heavy glassmorphism)
+    AMOLED_BLACK_CYAN("AMOLED Black + Cyan", "Pure OLED black & crisp cyan", "Simple", isSimplePreset = true),
+    BLACK_WHITE("Black + White", "Minimalist monochrome dark contrast", "Simple", isSimplePreset = true),
+    WHITE_BLACK("White + Black", "Clean daylight white & jet black", "Light", isSimplePreset = true),
+    ORANGE_WHITE("Orange + White", "Vibrant orange & crisp white studio", "Light", isSimplePreset = true),
+    NAVY_BLUE_WHITE("Navy Blue + White", "Classic navy blue & crisp white", "Light", isSimplePreset = true),
+    DARK_GREY_ORANGE("Dark Grey + Orange", "Graphite slate & bold orange accent", "Simple", isSimplePreset = true),
+    PURPLE_WHITE("Purple + White", "Clean royal purple & white daylight", "Light", isSimplePreset = true),
+
+    // Existing Aura Player Signature Themes (default remains CYBERPUNK_NEON)
     CYBERPUNK_NEON("Cyberpunk Neon", "Electric cyan & magenta grid", "Cyber"),
+    AURORA_GLOW("Aurora Glow", "Northern teal & emerald ribbons", "Aurora"),
     AMOLED_BLACK("AMOLED Black", "Pure pitch black & ice accent", "AMOLED"),
     OCEAN_BLUE("Ocean Blue", "Abyssal sapphire & aqua tide", "Ocean"),
     PURPLE_GALAXY("Purple Galaxy", "Cosmic violet & stardust mist", "Galaxy"),
@@ -269,6 +280,12 @@ enum class AppTheme(
     DEEP_SPACE("Deep Space", "Infinite cosmos & pulsar rings", "Space");
 
     companion object {
+        val simplePresets: List<AppTheme>
+            get() = entries.filter { it.isSimplePreset }
+
+        val signatureThemes: List<AppTheme>
+            get() = entries.filter { !it.isSimplePreset }
+
         fun fromStoredName(stored: String?): AppTheme {
             if (stored.isNullOrBlank()) return CYBERPUNK_NEON
             entries.firstOrNull { it.name == stored }?.let { return it }

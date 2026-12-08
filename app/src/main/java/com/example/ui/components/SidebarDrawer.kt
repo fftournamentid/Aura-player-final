@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,25 +42,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.player.AuraAudioPlayer
 import com.example.ui.theme.AmberNeon
 import com.example.ui.theme.BlueNeon
-import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.CyanBright
-import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.EmeraldNeon
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SurfaceDark
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.LocalAuraPalette
 import com.example.ui.theme.VioletNeon
 
 @Composable
@@ -68,6 +63,7 @@ fun SidebarDrawer(
     onNavigate: (String) -> Unit,
     onClose: () -> Unit
 ) {
+    val palette = LocalAuraPalette.current
     var isDriveMode by remember { mutableStateOf(false) }
     val boostOptions = listOf(100, 150, 200)
     var boostIndex by remember { mutableIntStateOf(0) }
@@ -76,7 +72,7 @@ fun SidebarDrawer(
         modifier = Modifier
             .fillMaxWidth(0.82f)
             .fillMaxHeight()
-            .background(SurfaceDark)
+            .background(palette.surface)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(18.dp)
@@ -86,31 +82,49 @@ fun SidebarDrawer(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                // Header
+                // Header with custom Aura Player brand logo
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.aura_app_logo),
+                            contentDescription = "Aura Player Logo",
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Brush.linearGradient(listOf(CyanNeon, BlueNeon, VioletNeon))),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("AP", color = ObsidianBg, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                        }
+                                .border(
+                                    1.2.dp,
+                                    palette.primaryAccent.copy(alpha = 0.55f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
-                            Text("Aura Player", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                            Text("Media, Vault & Notebook", color = CyanBright, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Aura Player",
+                                color = palette.textPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                "Media, Vault & Notebook",
+                                color = palette.primaryAccent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
 
                     IconButton(onClick = onClose) {
-                        Icon(Icons.Default.Close, contentDescription = "Close Sidebar", tint = TextSecondary)
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close Sidebar",
+                            tint = palette.textSecondary
+                        )
                     }
                 }
 
@@ -121,16 +135,25 @@ fun SidebarDrawer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceElevated)
-                        .border(1.dp, CyanNeon.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.primaryAccent.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.PhoneAndroid, null, tint = CyanNeon, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.PhoneAndroid, null, tint = palette.primaryAccent, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
-                        Text("Local Device Library", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Automatic MediaStore Sync Ready", color = EmeraldNeon, fontSize = 10.sp)
+                        Text(
+                            "Local Device Library",
+                            color = palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Automatic MediaStore Sync Ready",
+                            color = EmeraldNeon,
+                            fontSize = 10.sp
+                        )
                     }
                 }
 
@@ -138,7 +161,7 @@ fun SidebarDrawer(
 
                 Text(
                     text = "MAIN SECTIONS",
-                    color = TextTertiary,
+                    color = palette.textSecondary,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -147,8 +170,9 @@ fun SidebarDrawer(
 
                 DrawerRowItem(
                     icon = Icons.Default.MusicNote,
-                    iconColor = CyanNeon,
+                    iconColor = palette.primaryAccent,
                     title = "Music Player & Favorites",
+                    textColor = palette.textPrimary,
                     onClick = {
                         onNavigate("music")
                         onClose()
@@ -159,6 +183,7 @@ fun SidebarDrawer(
                     icon = Icons.Default.Videocam,
                     iconColor = BlueNeon,
                     title = "Video Player (Folders)",
+                    textColor = palette.textPrimary,
                     onClick = {
                         onNavigate("video")
                         onClose()
@@ -169,6 +194,7 @@ fun SidebarDrawer(
                     icon = Icons.AutoMirrored.Filled.Notes,
                     iconColor = VioletNeon,
                     title = "Notebook (Full-Screen Editor)",
+                    textColor = palette.textPrimary,
                     onClick = {
                         onNavigate("notebook")
                         onClose()
@@ -179,6 +205,7 @@ fun SidebarDrawer(
                     icon = Icons.Default.FolderSpecial,
                     iconColor = AmberNeon,
                     title = "Private Vault",
+                    textColor = palette.textPrimary,
                     onClick = {
                         onNavigate("vault")
                         onClose()
@@ -189,6 +216,7 @@ fun SidebarDrawer(
                     icon = Icons.Default.MoreHoriz,
                     iconColor = EmeraldNeon,
                     title = "More, Transfer & Settings",
+                    textColor = palette.textPrimary,
                     onClick = {
                         onNavigate("more")
                         onClose()
@@ -196,12 +224,12 @@ fun SidebarDrawer(
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = BorderSubtle)
+                HorizontalDivider(color = palette.borderSubtle)
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
                     text = "QUICK TOOLS",
-                    color = TextTertiary,
+                    color = palette.textSecondary,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -223,7 +251,7 @@ fun SidebarDrawer(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Equalizer, null, tint = VioletNeon, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Equalizer & Presets", color = TextPrimary, fontSize = 13.sp)
+                        Text("Equalizer & Presets", color = palette.textPrimary, fontSize = 13.sp)
                     }
                     Text("EQ", color = VioletNeon, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
@@ -243,7 +271,7 @@ fun SidebarDrawer(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.VolumeUp, null, tint = AmberNeon, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Volume Booster", color = TextPrimary, fontSize = 13.sp)
+                        Text("Volume Booster", color = palette.textPrimary, fontSize = 13.sp)
                     }
                     Text("${boostOptions[boostIndex]}%", color = AmberNeon, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
@@ -260,11 +288,11 @@ fun SidebarDrawer(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.DirectionsCar, null, tint = EmeraldNeon, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Drive Mode", color = TextPrimary, fontSize = 13.sp)
+                        Text("Drive Mode", color = palette.textPrimary, fontSize = 13.sp)
                     }
                     Text(
                         if (isDriveMode) "ON" else "OFF",
-                        color = if (isDriveMode) EmeraldNeon else TextSecondary,
+                        color = if (isDriveMode) EmeraldNeon else palette.textSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -274,13 +302,13 @@ fun SidebarDrawer(
             Column {
                 Text(
                     text = "Aura Player v2.5",
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace
                 )
                 Text(
                     text = "Music, Video, Vault & Notebook",
-                    color = TextTertiary,
+                    color = palette.textSecondary.copy(alpha = 0.72f),
                     fontSize = 10.sp
                 )
             }
@@ -293,6 +321,7 @@ private fun DrawerRowItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     iconColor: Color,
     title: String,
+    textColor: Color,
     onClick: () -> Unit
 ) {
     Row(
@@ -305,6 +334,6 @@ private fun DrawerRowItem(
     ) {
         Icon(imageVector = icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(19.dp))
         Spacer(modifier = Modifier.width(12.dp))
-        Text(text = title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(text = title, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }

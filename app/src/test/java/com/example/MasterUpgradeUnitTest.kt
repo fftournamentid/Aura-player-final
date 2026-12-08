@@ -6,7 +6,10 @@ import com.example.data.model.HisabCustomerEntity
 import com.example.data.model.HisabTransactionEntity
 import com.example.data.model.MediaItem
 import com.example.hisab.HisabLedgerCalculator
+import com.example.player.PlaybackQueueNavigator
+import com.example.player.RepeatMode
 import com.example.qr.QrCodeEngine
+import com.example.ui.video.VideoPlaybackMath
 import com.example.util.DisplayModeInfo
 import com.example.util.DisplayRefreshRateHelper
 import com.example.voice.GateDecision
@@ -342,5 +345,177 @@ class MasterUpgradeUnitTest {
         assertEquals("1", GeminiAssistantEngine.findMatchingCustomer("ramesh kumar", customers)?.id)
         // Ambiguous partial match ("Ramesh" matches two customers) must return null
         assertNull(GeminiAssistantEngine.findMatchingCustomer("Ramesh", customers))
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Music Queue Navigation & Video Player Playback Math Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun musicQueueNavigatorHandlesPrevNextRepeatAndShuffle() {
+        // Sequential Next
+        assertEquals(1, PlaybackQueueNavigator.nextIndex(3, 0, RepeatMode.ALL, isShuffle = false))
+        assertEquals(2, PlaybackQueueNavigator.nextIndex(3, 1, RepeatMode.ALL, isShuffle = false))
+        assertEquals(0, PlaybackQueueNavigator.nextIndex(3, 2, RepeatMode.ALL, isShuffle = false))
+        assertNull(PlaybackQueueNavigator.nextIndex(3, 2, RepeatMode.OFF, isShuffle = false))
+
+        // Sequential Previous
+        assertEquals(1, PlaybackQueueNavigator.previousIndex(3, 2, RepeatMode.ALL, isShuffle = false))
+        assertEquals(0, PlaybackQueueNavigator.previousIndex(3, 1, RepeatMode.ALL, isShuffle = false))
+        assertEquals(2, PlaybackQueueNavigator.previousIndex(3, 0, RepeatMode.ALL, isShuffle = false))
+        assertEquals(0, PlaybackQueueNavigator.previousIndex(3, 0, RepeatMode.OFF, isShuffle = false))
+        assertEquals(0, PlaybackQueueNavigator.previousIndex(1, 0, RepeatMode.ALL, isShuffle = false))
+
+        // Shuffle never stalls on currentIndex when queueSize > 1
+        assertEquals(2, PlaybackQueueNavigator.nextIndex(3, 1, RepeatMode.ALL, isShuffle = true) { 1 })
+        assertEquals(0, PlaybackQueueNavigator.previousIndex(3, 1, RepeatMode.ALL, isShuffle = true) { 1 })
+    }
+
+    @Test
+    fun videoPlaybackMathFormatsTimeAndNavigatesVideoQueue() {
+        assertEquals("00:00", VideoPlaybackMath.formatDurationMs(0L))
+        assertEquals("04:05", VideoPlaybackMath.formatDurationMs(245_000L))
+        assertEquals("1:01:05", VideoPlaybackMath.formatDurationMs(3_665_000L))
+        assertEquals("-01:30", VideoPlaybackMath.formatRemainingMs(60_000L, 150_000L))
+        assertEquals("1X", VideoPlaybackMath.formatSpeedChip(1.0f))
+        assertEquals("1.5X", VideoPlaybackMath.formatSpeedChip(1.5f))
+
+        val videos = listOf(
+            MediaItem(id = "v1", name = "Clip 1.mp4", type = "VIDEO", uri = "content://v1", size = 100L),
+            MediaItem(id = "v2", name = "Clip 2.mp4", type = "VIDEO", uri = "content://v2", size = 100L),
+            MediaItem(id = "v3", name = "Clip 3.mp4", type = "VIDEO", uri = "content://v3", size = 100L)
+        )
+        assertNull(VideoPlaybackMath.previousVideo(videos, "v1"))
+        assertEquals("v2", VideoPlaybackMath.nextVideo(videos, "v1")?.id)
+        assertEquals("v1", VideoPlaybackMath.previousVideo(videos, "v2")?.id)
+        assertEquals("v3", VideoPlaybackMath.nextVideo(videos, "v2")?.id)
+        assertNull(VideoPlaybackMath.nextVideo(videos, "v3"))
+
+        // Crop scale factor fills a tall 9:20 container for a 16:9 video without shrinking below 1f
+        val cropScale = VideoPlaybackMath.computeCropScale(1080f, 2400f, 1920, 1080)
+        assertTrue(cropScale > 1.5f && cropScale <= 3.0f)
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. QR Studio Pro (SMS, WhatsApp, UPI, HEX Colors, 11 Templates, Logo EC)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun qrCodeStudioSupportsExtendedFormatsHexColorsAndProfessionalTemplates() {
+        assertEquals("SMSTO:+919876543210:Hello", QrCodeEngine.buildSmsPayload("+91 98765 43210", "Hello"))
+        assertEquals("SMSTO:9876543210", QrCodeEngine.buildSmsPayload("9876543210", ""))
+        assertEquals("https://wa.me/919876543210?text=Hi%20Aura", QrCodeEngine.buildWhatsAppPayload("+91 98765-43210", "Hi Aura"))
+        assertEquals("https://wa.me/919876543210", QrCodeEngine.buildWhatsAppPayload("+91 9876543210"))
+
+        val upi = QrCodeEngine.buildUpiPaymentPayload(
+            upiId = "aura@upi",
+            payeeName = "Aura Store",
+            amount = "250.50",
+            note = "Order 12"
+        )
+        assertTrue(upi.startsWith("upi://pay?pa=aura%40upi"))
+        assertTrue(upi.contains("am=250.50"))
+        assertTrue(upi.contains("cu=INR"))
+
+        // HEX color parsing & formatting
+        assertEquals(0xFFEA580C.toInt(), QrCodeEngine.parseHexColor("#EA580C"))
+        assertEquals(0xFF06B6D4.toInt(), QrCodeEngine.parseHexColor("06b6d4"))
+        assertNull(QrCodeEngine.parseHexColor("#GGGGGG"))
+        assertNull(QrCodeEngine.parseHexColor("123"))
+        assertEquals("#EA580C", QrCodeEngine.toHexColor(0xFFEA580C.toInt()))
+
+        // All 11 professional templates are present and never auto-attach random bitmaps
+        assertEquals(11, QrCodeEngine.PROFESSIONAL_TEMPLATES.size)
+        assertTrue(QrCodeEngine.PROFESSIONAL_TEMPLATES.all { it.style.logoBitmap == null })
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. 7 Simple Professional Themes & Light/Dark Contrast Verification
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun simpleProfessionalThemesIncludeAllSevenPresetsWithProperLightDarkFlags() {
+        val simple = com.example.data.model.AppTheme.simplePresets
+        assertEquals(7, simple.size)
+        val required = setOf(
+            com.example.data.model.AppTheme.AMOLED_BLACK_CYAN,
+            com.example.data.model.AppTheme.BLACK_WHITE,
+            com.example.data.model.AppTheme.WHITE_BLACK,
+            com.example.data.model.AppTheme.ORANGE_WHITE,
+            com.example.data.model.AppTheme.NAVY_BLUE_WHITE,
+            com.example.data.model.AppTheme.DARK_GREY_ORANGE,
+            com.example.data.model.AppTheme.PURPLE_WHITE
+        )
+        assertEquals(required, simple.toSet())
+
+        val orangeWhite = com.example.ui.theme.AuraThemePalettes.paletteFor(com.example.data.model.AppTheme.ORANGE_WHITE)
+        assertTrue(orangeWhite.isLight)
+        val whiteBlack = com.example.ui.theme.AuraThemePalettes.paletteFor(com.example.data.model.AppTheme.WHITE_BLACK)
+        assertTrue(whiteBlack.isLight)
+        val amoledCyan = com.example.ui.theme.AuraThemePalettes.paletteFor(com.example.data.model.AppTheme.AMOLED_BLACK_CYAN)
+        assertFalse(amoledCyan.isLight)
+        val darkGreyOrange = com.example.ui.theme.AuraThemePalettes.paletteFor(com.example.data.model.AppTheme.DARK_GREY_ORANGE)
+        assertFalse(darkGreyOrange.isLight)
+
+        // Default theme remains dark Cyberpunk Neon on blank storage
+        assertEquals(com.example.data.model.AppTheme.CYBERPUNK_NEON, com.example.data.model.AppTheme.fromStoredName(null))
+        assertEquals(com.example.data.model.AppTheme.ORANGE_WHITE, com.example.data.model.AppTheme.fromStoredName("ORANGE_WHITE"))
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Floating Music Bubble Drag-to-Dismiss Target Detection
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun floatingBubbleDismissZoneDetectsCenterDropAndIgnoresOutsidePositions() {
+        val w = 1080f
+        val h = 2400f
+        val fromBottom = 180f
+        val radius = 160f
+
+        // Directly over bottom-center dismiss circle
+        assertTrue(
+            com.example.ui.components.FloatingBubbleBoundsHelper.isInsideDismissZone(
+                bubbleCenterX = 540f,
+                bubbleCenterY = h - fromBottom,
+                containerWidth = w,
+                containerHeight = h,
+                dismissCenterFromBottomPx = fromBottom,
+                dismissCaptureRadiusPx = radius
+            )
+        )
+        // Near edge inside capture radius
+        assertTrue(
+            com.example.ui.components.FloatingBubbleBoundsHelper.isInsideDismissZone(
+                bubbleCenterX = 620f,
+                bubbleCenterY = h - fromBottom - 80f,
+                containerWidth = w,
+                containerHeight = h,
+                dismissCenterFromBottomPx = fromBottom,
+                dismissCaptureRadiusPx = radius
+            )
+        )
+        // Top-right corner is clearly outside dismiss zone
+        assertFalse(
+            com.example.ui.components.FloatingBubbleBoundsHelper.isInsideDismissZone(
+                bubbleCenterX = 960f,
+                bubbleCenterY = 400f,
+                containerWidth = w,
+                containerHeight = h,
+                dismissCenterFromBottomPx = fromBottom,
+                dismissCaptureRadiusPx = radius
+            )
+        )
+        // Bottom-left far from center is outside dismiss zone
+        assertFalse(
+            com.example.ui.components.FloatingBubbleBoundsHelper.isInsideDismissZone(
+                bubbleCenterX = 120f,
+                bubbleCenterY = h - fromBottom,
+                containerWidth = w,
+                containerHeight = h,
+                dismissCenterFromBottomPx = fromBottom,
+                dismissCaptureRadiusPx = radius
+            )
+        )
     }
 }

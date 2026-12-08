@@ -126,7 +126,7 @@ fun VideoScreen(
     onRequestVideoPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenSidebar: () -> Unit,
-    onPlayVideo: (MediaItem) -> Unit,
+    onPlayVideo: (MediaItem, List<MediaItem>) -> Unit,
     onNavigateToVault: () -> Unit,
     onSectionKeyChanged: (String) -> Unit = {}
 ) {
@@ -683,7 +683,7 @@ fun VideoScreen(
                                 accentColor = accent,
                                 showBottomAccentStrip = true,
                                 contentPadding = PaddingValues(0.dp),
-                                onClick = { onPlayVideo(video) },
+                                onClick = { onPlayVideo(video, displayedVideos) },
                                 modifier = Modifier.testTag("video_card_${video.id}")
                             ) {
                                 // Video Thumbnail + Badges
@@ -784,7 +784,7 @@ fun VideoScreen(
                                                 leadingIcon = { Icon(Icons.Default.PlayArrow, null, tint = CyanNeon) },
                                                 onClick = {
                                                     isMenuOpen = false
-                                                    onPlayVideo(video)
+                                                    onPlayVideo(video, displayedVideos)
                                                 }
                                             )
                                             DropdownMenuItem(

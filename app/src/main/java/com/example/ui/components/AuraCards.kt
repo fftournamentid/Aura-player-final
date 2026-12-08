@@ -43,20 +43,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlueNeon
-import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanBright
 import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.LocalAuraPalette
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SurfaceDark
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletNeon
 
 /**
- * Reusable Aura Player premium dark card with subtle gradient surface,
- * clean accent border, subtle elevation, and optional left or bottom colored accent strip.
+ * Reusable Aura Player clean card that adapts cleanly across both dark themes
+ * and crisp light themes (such as White + Black, Orange + White, Navy Blue + White, Purple + White).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -65,7 +59,7 @@ fun AuraPremiumCard(
     accentColor: Color = CyanNeon,
     isHighlighted: Boolean = false,
     showBottomAccentStrip: Boolean = false,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 16.dp,
     contentPadding: PaddingValues = PaddingValues(14.dp),
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -74,25 +68,36 @@ fun AuraPremiumCard(
     val palette = LocalAuraPalette.current
     val resolvedAccent = if (accentColor == CyanNeon) palette.primaryAccent else accentColor
     val shape = RoundedCornerShape(cornerRadius)
-    val bgBrush = Brush.linearGradient(
-        colors = if (isHighlighted) {
-            listOf(
-                resolvedAccent.copy(alpha = 0.22f),
-                palette.surfaceElevated.copy(alpha = 0.94f),
-                palette.surface.copy(alpha = 0.96f)
-            )
-        } else {
-            listOf(
-                palette.surfaceElevated.copy(alpha = 0.88f),
-                palette.surface.copy(alpha = 0.94f),
-                resolvedAccent.copy(alpha = 0.08f)
-            )
-        }
-    )
-    val borderColor = if (isHighlighted) {
-        resolvedAccent.copy(alpha = 0.65f)
+
+    val bgBrush = if (palette.isLight) {
+        Brush.linearGradient(
+            colors = if (isHighlighted) {
+                listOf(palette.surface, palette.surfaceElevated)
+            } else {
+                listOf(palette.surface, palette.surface)
+            }
+        )
     } else {
-        resolvedAccent.copy(alpha = 0.26f)
+        Brush.linearGradient(
+            colors = if (isHighlighted) {
+                listOf(
+                    resolvedAccent.copy(alpha = 0.18f),
+                    palette.surfaceElevated.copy(alpha = 0.96f),
+                    palette.surface.copy(alpha = 0.98f)
+                )
+            } else {
+                listOf(
+                    palette.surfaceElevated.copy(alpha = 0.92f),
+                    palette.surface.copy(alpha = 0.96f)
+                )
+            }
+        )
+    }
+
+    val borderColor = when {
+        isHighlighted -> resolvedAccent.copy(alpha = 0.65f)
+        palette.isLight -> palette.borderSubtle
+        else -> resolvedAccent.copy(alpha = 0.24f)
     }
 
     val interactionModifier = when {
@@ -112,10 +117,10 @@ fun AuraPremiumCard(
         modifier = modifier
             .registerCursorTraceTarget(cornerRadiusDp = cornerRadius)
             .shadow(
-                elevation = if (isHighlighted) 8.dp else 4.dp,
+                elevation = if (palette.isLight) 2.dp else if (isHighlighted) 6.dp else 3.dp,
                 shape = shape,
-                ambientColor = resolvedAccent.copy(alpha = 0.25f),
-                spotColor = resolvedAccent.copy(alpha = 0.25f)
+                ambientColor = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else resolvedAccent.copy(alpha = 0.22f),
+                spotColor = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else resolvedAccent.copy(alpha = 0.22f)
             )
             .clip(shape)
             .background(bgBrush)
@@ -136,7 +141,7 @@ fun AuraPremiumCard(
                         .height(3.dp)
                         .background(
                             Brush.horizontalGradient(
-                                listOf(accentColor, accentColor.copy(alpha = 0.15f))
+                                listOf(resolvedAccent, resolvedAccent.copy(alpha = 0.18f))
                             )
                         )
                 )
@@ -154,6 +159,8 @@ fun AuraAccentStrip(
     height: Dp = 20.dp,
     width: Dp = 4.dp
 ) {
+    val palette = LocalAuraPalette.current
+    val resolved = if (color == CyanNeon) palette.primaryAccent else color
     Box(
         modifier = Modifier
             .width(width)
@@ -161,7 +168,7 @@ fun AuraAccentStrip(
             .clip(RoundedCornerShape(percent = 50))
             .background(
                 Brush.verticalGradient(
-                    listOf(color, color.copy(alpha = 0.45f))
+                    listOf(resolved, resolved.copy(alpha = 0.45f))
                 )
             )
     )
@@ -177,6 +184,8 @@ fun AuraSectionHeader(
     accentColor: Color = CyanNeon,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val palette = LocalAuraPalette.current
+    val resolved = if (accentColor == CyanNeon) palette.primaryAccent else accentColor
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -185,19 +194,19 @@ fun AuraSectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-            AuraAccentStrip(color = accentColor, height = 22.dp)
+            AuraAccentStrip(color = resolved, height = 22.dp)
             Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Text(
                     text = title,
-                    color = TextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        color = TextSecondary,
+                        color = palette.textSecondary,
                         fontSize = 11.sp
                     )
                 }
@@ -220,11 +229,13 @@ fun MediaPermissionBannerCard(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalAuraPalette.current
+    val resolvedAccent = if (accentColor == CyanNeon) palette.primaryAccent else accentColor
     AuraPremiumCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("media_permission_banner"),
-        accentColor = accentColor,
+        accentColor = resolvedAccent,
         isHighlighted = true,
         showBottomAccentStrip = true,
         contentPadding = PaddingValues(16.dp)
@@ -232,15 +243,15 @@ fun MediaPermissionBannerCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = accentColor.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                color = resolvedAccent.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, resolvedAccent.copy(alpha = 0.35f)),
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.LockOpen,
                         contentDescription = title,
-                        tint = accentColor,
+                        tint = resolvedAccent,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -249,14 +260,14 @@ fun MediaPermissionBannerCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    color = TextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = description,
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
                 )
@@ -272,8 +283,8 @@ fun MediaPermissionBannerCard(
             Button(
                 onClick = onRequestPermission,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = accentColor,
-                    contentColor = ObsidianBg
+                    containerColor = resolvedAccent,
+                    contentColor = palette.onAccent
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -290,7 +301,7 @@ fun MediaPermissionBannerCard(
             }
             OutlinedButton(
                 onClick = onOpenSettings,
-                border = BorderStroke(1.dp, BorderSubtle),
+                border = BorderStroke(1.dp, palette.borderSubtle),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .height(48.dp)
@@ -299,18 +310,18 @@ fun MediaPermissionBannerCard(
                 Icon(
                     imageVector = Icons.Default.Settings,
                     contentDescription = "Open App Settings",
-                    tint = TextPrimary,
+                    tint = palette.textPrimary,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Settings", color = TextPrimary, fontSize = 13.sp)
+                Text("Settings", color = palette.textPrimary, fontSize = 13.sp)
             }
         }
     }
 }
 
 /**
- * Clean dark card for empty states across Music, Favorites, Videos, Vault, and Notebook.
+ * Clean card for empty states across Music, Favorites, Videos, Vault, and Notebook.
  */
 @Composable
 fun AuraEmptyStateCard(
@@ -322,9 +333,11 @@ fun AuraEmptyStateCard(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalAuraPalette.current
+    val resolvedAccent = if (accentColor == CyanNeon) palette.primaryAccent else accentColor
     AuraPremiumCard(
         modifier = modifier.fillMaxWidth(),
-        accentColor = accentColor,
+        accentColor = resolvedAccent,
         showBottomAccentStrip = true,
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp)
     ) {
@@ -334,15 +347,15 @@ fun AuraEmptyStateCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = accentColor.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                color = resolvedAccent.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, resolvedAccent.copy(alpha = 0.35f)),
                 modifier = Modifier.size(60.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
-                        tint = accentColor,
+                        tint = resolvedAccent,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -350,7 +363,7 @@ fun AuraEmptyStateCard(
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = title,
-                color = TextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
                 textAlign = TextAlign.Center
@@ -358,7 +371,7 @@ fun AuraEmptyStateCard(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
-                color = TextSecondary,
+                color = palette.textSecondary,
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 textAlign = TextAlign.Center
@@ -368,8 +381,8 @@ fun AuraEmptyStateCard(
                 Button(
                     onClick = onAction,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
-                        contentColor = ObsidianBg
+                        containerColor = resolvedAccent,
+                        contentColor = palette.onAccent
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(48.dp)
@@ -397,14 +410,16 @@ fun AuraStatBadge(
     text: String,
     accentColor: Color = CyanBright
 ) {
+    val palette = LocalAuraPalette.current
+    val resolved = if (accentColor == CyanBright || accentColor == CyanNeon) palette.primaryAccent else accentColor
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = accentColor.copy(alpha = 0.15f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.3f))
+        color = resolved.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, resolved.copy(alpha = 0.3f))
     ) {
         Text(
             text = text,
-            color = accentColor,
+            color = resolved,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

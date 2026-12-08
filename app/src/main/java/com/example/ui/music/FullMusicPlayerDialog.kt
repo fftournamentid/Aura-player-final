@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -128,11 +129,19 @@ fun FullMusicPlayerDialog(
         label = "wave_phase"
     )
 
+    var isDraggingSeekBar by remember(track.id) { mutableStateOf(false) }
+    var dragSeekTimeSec by remember(track.id) { mutableFloatStateOf(0f) }
+
     val formatTime = { sec: Float ->
-        val s = sec.toInt()
-        val m = s / 60
-        val rem = s % 60
-        String.format(Locale.US, "%02d:%02d", m, rem)
+        val total = sec.toInt().coerceAtLeast(0)
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val rem = total % 60
+        if (h > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, rem)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, rem)
+        }
     }
 
     Box(
@@ -516,12 +525,22 @@ fun FullMusicPlayerDialog(
                 )
             }
 
-            // Scrubber Bar & Timestamps
+            // Scrubber Bar & Timestamps (Smooth drag-to-seek without ticker jitter)
             Column(modifier = Modifier.fillMaxWidth()) {
+                val safeDuration = state.duration.coerceAtLeast(1f)
+                val displayedTime = (if (isDraggingSeekBar) dragSeekTimeSec else state.currentTime)
+                    .coerceIn(0f, safeDuration)
                 Slider(
-                    value = state.currentTime,
-                    onValueChange = { player.seekTo(it) },
-                    valueRange = 0f..state.duration.coerceAtLeast(1f),
+                    value = displayedTime,
+                    onValueChange = { newPos ->
+                        isDraggingSeekBar = true
+                        dragSeekTimeSec = newPos.coerceIn(0f, safeDuration)
+                    },
+                    onValueChangeFinished = {
+                        player.seekTo(dragSeekTimeSec)
+                        isDraggingSeekBar = false
+                    },
+                    valueRange = 0f..safeDuration,
                     colors = SliderDefaults.colors(
                         thumbColor = CyanNeon,
                         activeTrackColor = CyanNeon,
@@ -534,8 +553,8 @@ fun FullMusicPlayerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = formatTime(state.currentTime),
-                        color = Color.Gray,
+                        text = formatTime(displayedTime),
+                        color = if (isDraggingSeekBar) CyanNeon else Color.Gray,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace
                     )

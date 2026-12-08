@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -26,11 +27,64 @@ import kotlinx.coroutines.launch
 
 enum class RepeatMode { OFF, ALL, ONE }
 
+/**
+ * Pure deterministic queue navigation helper shared across Full Player, Mini Player,
+ * and Android MediaSession notification controls.
+ */
+object PlaybackQueueNavigator {
+    fun nextIndex(
+        queueSize: Int,
+        currentIndex: Int,
+        repeatMode: RepeatMode,
+        isShuffle: Boolean,
+        randomIndexProvider: (Int) -> Int = { size -> (0 until size).random() }
+    ): Int? {
+        if (queueSize <= 0) return null
+        if (isShuffle && queueSize > 1) {
+            var candidate = randomIndexProvider(queueSize).coerceIn(0, queueSize - 1)
+            if (candidate == currentIndex) {
+                candidate = (candidate + 1) % queueSize
+            }
+            return candidate
+        }
+        return when {
+            currentIndex in 0 until (queueSize - 1) -> currentIndex + 1
+            repeatMode == RepeatMode.ALL -> 0
+            currentIndex < 0 -> 0
+            else -> null
+        }
+    }
+
+    fun previousIndex(
+        queueSize: Int,
+        currentIndex: Int,
+        repeatMode: RepeatMode,
+        isShuffle: Boolean,
+        randomIndexProvider: (Int) -> Int = { size -> (0 until size).random() }
+    ): Int? {
+        if (queueSize <= 0) return null
+        if (queueSize == 1) return 0
+        if (isShuffle) {
+            var candidate = randomIndexProvider(queueSize).coerceIn(0, queueSize - 1)
+            if (candidate == currentIndex) {
+                candidate = (candidate - 1 + queueSize) % queueSize
+            }
+            return candidate
+        }
+        return when {
+            currentIndex > 0 -> currentIndex - 1
+            repeatMode == RepeatMode.ALL -> queueSize - 1
+            else -> 0
+        }
+    }
+}
+
 data class AudioPlayerState(
     val currentTrack: MediaItem? = null,
     val isPlaying: Boolean = false,
     val currentTime: Float = 0f,
     val duration: Float = 0f,
+    val seekRevision: Long = 0L,
     val queue: List<MediaItem> = emptyList(),
     val volume: Float = 0.85f,
     val volumeBoostPercent: Int = 100,
@@ -53,6 +107,7 @@ class AuraAudioPlayer(private val context: Context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private var mediaPlayer: MediaPlayer? = null
+    private var audioEqualizer: Equalizer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -153,7 +208,7 @@ class AuraAudioPlayer(private val context: Context) {
                         }
                     }
                 }
-                delay(500)
+                delay(250)
             }
         }
     }
@@ -176,6 +231,7 @@ class AuraAudioPlayer(private val context: Context) {
         }
 
         try {
+            releaseEqualizer()
             mediaPlayer?.release()
             mediaPlayer = null
 
@@ -205,6 +261,7 @@ class AuraAudioPlayer(private val context: Context) {
                 prepare()
             }
             mediaPlayer = mp
+            attachEqualizer(mp.audioSessionId)
             val vol = (_state.value.volume * (_state.value.volumeBoostPercent / 100f)).coerceIn(0f, 1f)
             mp.setVolume(vol, vol)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && _state.value.playbackSpeed != 1.0f) {
@@ -218,6 +275,7 @@ class AuraAudioPlayer(private val context: Context) {
                 it.copy(
                     isPlaying = true,
                     duration = realDur,
+                    seekRevision = it.seekRevision + 1L,
                     playbackError = null
                 )
             }
@@ -303,6 +361,7 @@ class AuraAudioPlayer(private val context: Context) {
             if (nextPlay) {
                 requestAudioFocus()
                 mediaPlayer?.start()
+                MediaPlaybackService.ensureStarted(context)
             } else {
                 mediaPlayer?.pause()
             }
@@ -332,15 +391,13 @@ class AuraAudioPlayer(private val context: Context) {
         val q = _state.value.queue
         if (q.isEmpty()) return
         val currentIdx = q.indexOfFirst { it.id == _state.value.currentTrack?.id }
-        val nextIdx = if (_state.value.isShuffle && q.size > 1) {
-            var candidate = (0 until q.size).random()
-            if (candidate == currentIdx) candidate = (candidate + 1) % q.size
-            candidate
-        } else if (currentIdx in 0 until q.size - 1) {
-            currentIdx + 1
-        } else if (_state.value.repeatMode == RepeatMode.ALL) {
-            0
-        } else {
+        val nextIdx = PlaybackQueueNavigator.nextIndex(
+            queueSize = q.size,
+            currentIndex = currentIdx,
+            repeatMode = _state.value.repeatMode,
+            isShuffle = _state.value.isShuffle
+        )
+        if (nextIdx == null) {
             pause()
             return
         }
@@ -350,25 +407,43 @@ class AuraAudioPlayer(private val context: Context) {
     fun prevTrack() {
         val q = _state.value.queue
         if (q.isEmpty()) return
-        val currentIdx = q.indexOfFirst { it.id == _state.value.currentTrack?.id }
-        val prevIdx = if (_state.value.currentTime > 3f) {
+        if (q.size == 1) {
             seekTo(0f)
             return
-        } else if (_state.value.isShuffle && q.size > 1) {
-            (0 until q.size).random()
-        } else if (currentIdx > 0) {
-            currentIdx - 1
-        } else {
-            q.size - 1
         }
-        playTrack(q[prevIdx])
+        val currentIdx = q.indexOfFirst { it.id == _state.value.currentTrack?.id }
+        val prevIdx = PlaybackQueueNavigator.previousIndex(
+            queueSize = q.size,
+            currentIndex = currentIdx,
+            repeatMode = _state.value.repeatMode,
+            isShuffle = _state.value.isShuffle
+        ) ?: return
+        if (prevIdx == currentIdx) {
+            seekTo(0f)
+        } else {
+            playTrack(q[prevIdx])
+        }
     }
 
     fun seekTo(seconds: Float) {
-        val target = seconds.coerceIn(0f, _state.value.duration.coerceAtLeast(1f))
-        _state.update { it.copy(currentTime = target) }
+        val maxSec = _state.value.duration.coerceAtLeast(1f)
+        val target = seconds.coerceIn(0f, maxSec)
+        val targetMs = (target * 1000f).toLong().coerceAtLeast(0L)
+        _state.update {
+            it.copy(
+                currentTime = target,
+                seekRevision = it.seekRevision + 1L
+            )
+        }
         try {
-            mediaPlayer?.seekTo((target * 1000).toInt())
+            val mp = mediaPlayer
+            if (mp != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    mp.seekTo(targetMs.toInt())
+                }
+            }
         } catch (_: Exception) {}
     }
 
@@ -470,6 +545,36 @@ class AuraAudioPlayer(private val context: Context) {
 
     fun setEqualizerPreset(preset: EqualizerPreset) {
         _state.update { it.copy(activePreset = preset) }
+        applyEqualizerPreset(preset)
+    }
+
+    private fun attachEqualizer(audioSessionId: Int) {
+        runCatching {
+            val eq = Equalizer(0, audioSessionId)
+            audioEqualizer = eq
+            applyEqualizerPreset(_state.value.activePreset)
+        }
+    }
+
+    private fun applyEqualizerPreset(preset: EqualizerPreset) {
+        val eq = audioEqualizer ?: return
+        runCatching {
+            eq.enabled = true
+            val bands = eq.numberOfBands.toInt().coerceAtLeast(0)
+            val range = eq.bandLevelRange
+            val minMb = range[0].toInt()
+            val maxMb = range[1].toInt()
+            for (band in 0 until bands) {
+                val gainDb = preset.gains.getOrElse(band) { preset.gains.lastOrNull() ?: 0 }
+                val mb = (gainDb * 100).coerceIn(minMb, maxMb).toShort()
+                eq.setBandLevel(band.toShort(), mb)
+            }
+        }
+    }
+
+    private fun releaseEqualizer() {
+        runCatching { audioEqualizer?.release() }
+        audioEqualizer = null
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -515,6 +620,7 @@ class AuraAudioPlayer(private val context: Context) {
         progressJob?.cancel()
         sleepTimerJob?.cancel()
         abandonAudioFocus()
+        releaseEqualizer()
         mediaPlayer?.release()
         mediaPlayer = null
     }

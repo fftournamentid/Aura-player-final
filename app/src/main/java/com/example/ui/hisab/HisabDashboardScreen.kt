@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -42,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,8 +50,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,7 +63,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,24 +82,28 @@ import com.example.hisab.HisabShareHelper
 import com.example.ui.components.AuraAccentStrip
 import com.example.ui.components.AuraEmptyStateCard
 import com.example.ui.components.AuraPremiumCard
-import com.example.ui.components.AuraStatBadge
 import com.example.ui.theme.AmberNeon
 import com.example.ui.theme.BlueNeon
-import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.CyanBright
-import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.EmeraldNeon
-import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.LocalAuraPalette
 import com.example.ui.theme.RoseNeon
-import com.example.ui.theme.SurfaceDark
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.VioletNeon
+import com.example.util.AuraHaptics
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 
+/**
+ * My Hisaab Dashboard with a Fixed Compact Header pinned above the scrollable list:
+ * - Compact live date/time & ledger bar
+ * - Compact Receivable / Payable summary tiles + mini stats
+ * - Compact Sub-view Tabs (Parties | History | Alerts)
+ * - Compact Search Bar + Sort control + Filter Chips
+ * Only the list beneath scrolls vertically.
+ */
 @Composable
 fun HisabDashboardScreen(
     repository: AuraRepository,
@@ -104,16 +112,30 @@ fun HisabDashboardScreen(
     onRequestNotificationPermission: (onResult: (Boolean) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val palette = LocalAuraPalette.current
 
     val customers by repository.allHisabCustomers.collectAsState(initial = emptyList())
     val transactions by repository.allHisabTransactions.collectAsState(initial = emptyList())
     val reminders by repository.allHisabReminders.collectAsState(initial = emptyList())
 
-    var activeView by remember { mutableStateOf("customers") } // "customers", "transactions", "reminders"
+    var activeView by remember { mutableStateOf("customers") }
     var searchQuery by remember { mutableStateOf("") }
-    var filterMode by remember { mutableStateOf("all") } // "all", "customer", "supplier", "pending", "today", "month"
-    var sortMode by remember { mutableStateOf("recent") } // "recent", "name", "balance"
+    var filterMode by remember { mutableStateOf("all") }
+    var sortMode by remember { mutableStateOf("recent") }
+
+    // Live date/time for pinned header (updates every 30s)
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
+    val dateTimeText = remember(nowMillis) {
+        SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(nowMillis))
+    }
 
     // Dialog states
     var showAddCustomerDialog by remember { mutableStateOf(false) }
@@ -190,79 +212,100 @@ fun HisabDashboardScreen(
         }
     }
 
+    val receivableAccent = if (palette.isLight) Color(0xFF047857) else EmeraldNeon
+    val payableAccent = if (palette.isLight) Color(0xFFBE123C) else RoseNeon
+
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 148.dp)
-        ) {
-            // Financial Dashboard Summary Cards
-            item(key = "hisab_dashboard_cards") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DashboardMoneyCard(
-                            title = "पैसे लेने हैं (Receivable)",
-                            amount = HisabLedgerCalculator.formatRupees(dashboardSummary.totalReceivablePaise),
-                            accent = EmeraldNeon,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("hisab_total_receivable_card")
-                        )
-                        DashboardMoneyCard(
-                            title = "पैसे देने हैं (Payable)",
-                            amount = HisabLedgerCalculator.formatRupees(dashboardSummary.totalPayablePaise),
-                            accent = RoseNeon,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("hisab_total_payable_card")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MiniStatTile("Customers", "${dashboardSummary.totalCustomers}", CyanNeon, Modifier.weight(1f))
-                        MiniStatTile("Today Tx", "${dashboardSummary.todayTransactionsCount}", BlueNeon, Modifier.weight(1f))
-                        MiniStatTile("Pending", "${dashboardSummary.pendingCustomersCount}", AmberNeon, Modifier.weight(1f))
-                    }
+        Column(modifier = Modifier.fillMaxSize()) {
+            // =====================================================================
+            // FIXED COMPACT HEADER (Stays pinned while list beneath scrolls)
+            // =====================================================================
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .testTag("hisab_fixed_header"),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                // Row 1: Compact Ledger Bar with Live Date/Time + Quick Stats
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${dashboardSummary.totalCustomers} Parties • ${dashboardSummary.todayTransactionsCount} Today • ${dashboardSummary.pendingCustomersCount} Pending",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = dateTimeText,
+                        color = palette.primaryAccent,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-            }
 
-            // Sub-views: Customers | Recent History | Reminders
-            item(key = "hisab_subview_tabs") {
+                // Row 2: Compact Receivable & Payable Summary Cards
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    CompactMoneyTile(
+                        title = "Receivable (लेने हैं)",
+                        amount = HisabLedgerCalculator.formatRupees(dashboardSummary.totalReceivablePaise),
+                        accent = receivableAccent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("hisab_total_receivable_card")
+                    )
+                    CompactMoneyTile(
+                        title = "Payable (देने हैं)",
+                        amount = HisabLedgerCalculator.formatRupees(dashboardSummary.totalPayablePaise),
+                        accent = payableAccent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("hisab_total_payable_card")
+                    )
+                }
+
+                // Row 3: Compact Sub-view Tabs (Parties | History | Alerts)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     listOf(
-                        Triple("customers", "Parties (${customers.size})", CyanNeon),
+                        Triple("customers", "Parties (${customers.size})", palette.primaryAccent),
                         Triple("transactions", "History (${transactions.size})", VioletNeon),
                         Triple("reminders", "Alerts (${reminders.count { !it.isCompleted }})", AmberNeon)
                     ).forEach { (id, label, accent) ->
                         val selected = activeView == id
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) accent.copy(alpha = 0.2f) else SurfaceDark.copy(alpha = 0.85f),
-                            border = BorderStroke(1.dp, if (selected) accent else BorderSubtle),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) accent.copy(alpha = 0.16f) else palette.surface,
+                            border = BorderStroke(1.dp, if (selected) accent else palette.borderSubtle),
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { activeView = id }
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    activeView = id
+                                    AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
+                                }
                                 .testTag("hisab_subview_$id")
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 9.dp),
+                                modifier = Modifier.padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = label,
-                                    color = if (selected) accent else TextSecondary,
+                                    color = if (selected) accent else palette.textSecondary,
                                     fontSize = 11.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1
@@ -271,10 +314,8 @@ fun HisabDashboardScreen(
                         }
                     }
                 }
-            }
 
-            // Search & Sort Bar
-            item(key = "hisab_search_bar") {
+                // Row 4: Compact Search & Sort Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -283,25 +324,25 @@ fun HisabDashboardScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search name, phone, or note...", color = TextTertiary, fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Default.Search, null, tint = EmeraldNeon, modifier = Modifier.size(18.dp)) },
+                        placeholder = { Text("Search name, phone, note...", color = palette.textTertiary, fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, null, tint = receivableAccent, modifier = Modifier.size(17.dp)) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Close, "Clear search", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Close, "Clear search", tint = palette.textSecondary, modifier = Modifier.size(15.dp))
                                 }
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = EmeraldNeon,
-                            unfocusedBorderColor = BorderSubtle,
-                            focusedContainerColor = SurfaceElevated.copy(alpha = 0.88f),
-                            unfocusedContainerColor = SurfaceDark.copy(alpha = 0.88f),
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            cursorColor = EmeraldNeon
+                            focusedBorderColor = receivableAccent,
+                            unfocusedBorderColor = palette.borderSubtle,
+                            focusedContainerColor = palette.surface,
+                            unfocusedContainerColor = palette.surface,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            cursorColor = receivableAccent
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -309,10 +350,10 @@ fun HisabDashboardScreen(
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = SurfaceElevated.copy(alpha = 0.9f),
-                        border = BorderStroke(1.dp, BorderSubtle),
-                        modifier = Modifier.size(52.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.surface,
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        modifier = Modifier.size(48.dp)
                     ) {
                         IconButton(
                             onClick = {
@@ -321,6 +362,7 @@ fun HisabDashboardScreen(
                                     "balance" -> "name"
                                     else -> "recent"
                                 }
+                                AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
                                 val msg = when (sortMode) {
                                     "balance" -> "Sorted by Outstanding Amount"
                                     "name" -> "Sorted by Name (A–Z)"
@@ -330,19 +372,17 @@ fun HisabDashboardScreen(
                             },
                             modifier = Modifier.testTag("hisab_sort_button")
                         ) {
-                            Icon(Icons.Default.Sort, contentDescription = "Sort parties", tint = EmeraldNeon)
+                            Icon(Icons.Default.Sort, contentDescription = "Sort parties", tint = receivableAccent)
                         }
                     }
                 }
-            }
 
-            // Filter Chips
-            item(key = "hisab_filter_chips") {
+                // Row 5: Compact Filter Chips
                 val filterChips = if (activeView == "transactions") {
                     listOf(
-                        "all" to "All Entries",
-                        "tx_in" to "Received / In",
-                        "tx_out" to "Given / Credit",
+                        "all" to "All",
+                        "tx_in" to "Received",
+                        "tx_out" to "Given",
                         "tx_adj" to "Adjustments",
                         "today" to "Today",
                         "month" to "30 Days"
@@ -366,323 +406,341 @@ fun HisabDashboardScreen(
                     filterChips.forEach { (id, label) ->
                         val selected = filterMode == id
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) CyanNeon.copy(alpha = 0.2f) else SurfaceDark,
-                            border = BorderStroke(1.dp, if (selected) CyanNeon else BorderSubtle),
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) palette.primaryAccent.copy(alpha = 0.16f) else palette.surface,
+                            border = BorderStroke(1.dp, if (selected) palette.primaryAccent else palette.borderSubtle),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { filterMode = id }
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable {
+                                    filterMode = id
+                                    AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
+                                }
                                 .testTag("hisab_filter_$id")
                         ) {
                             Text(
                                 text = label,
-                                color = if (selected) CyanNeon else TextSecondary,
+                                color = if (selected) palette.primaryAccent else palette.textSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Content Views
-            when (activeView) {
-                "customers" -> {
-                    if (filteredSummaries.isEmpty()) {
-                        item(key = "hisab_empty_customers") {
-                            AuraEmptyStateCard(
-                                icon = Icons.Default.AccountBalanceWallet,
-                                title = if (customers.isEmpty()) "Start Your My Hisab Ledger" else "No Matching Parties",
-                                subtitle = if (customers.isEmpty()) {
-                                    "Add your first customer or supplier to track receivables, payables, offline PDF statements, and payment reminders."
-                                } else {
-                                    "No parties matched your current search or filter."
-                                },
-                                accentColor = EmeraldNeon,
-                                actionLabel = if (customers.isEmpty()) "Add First Customer" else "Reset Filters",
-                                onAction = {
-                                    if (customers.isEmpty()) {
-                                        showAddCustomerDialog = true
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.6f))
+
+            // =====================================================================
+            // SCROLLABLE LIST ONLY (Parties / Transaction History / Reminders)
+            // =====================================================================
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 148.dp)
+            ) {
+                when (activeView) {
+                    "customers" -> {
+                        if (filteredSummaries.isEmpty()) {
+                            item(key = "hisab_empty_customers") {
+                                AuraEmptyStateCard(
+                                    icon = Icons.Default.AccountBalanceWallet,
+                                    title = if (customers.isEmpty()) "Start Your My Hisab Ledger" else "No Matching Parties",
+                                    subtitle = if (customers.isEmpty()) {
+                                        "Add your first customer or supplier to track receivables, payables, offline PDF statements, and payment reminders."
                                     } else {
-                                        searchQuery = ""
-                                        filterMode = "all"
-                                    }
-                                }
-                            )
-                        }
-                    } else {
-                        itemsIndexed(filteredSummaries, key = { _, s -> s.customer.id }) { _, summary ->
-                            val customer = summary.customer
-                            var menuOpen by remember { mutableStateOf(false) }
-                            val balColor = when {
-                                summary.netBalancePaise > 0L -> EmeraldNeon
-                                summary.netBalancePaise < 0L -> RoseNeon
-                                else -> TextSecondary
-                            }
-                            val balTag = when {
-                                summary.netBalancePaise > 0L -> "To Receive"
-                                summary.netBalancePaise < 0L -> "To Pay"
-                                else -> "Settled"
-                            }
-
-                            AuraPremiumCard(
-                                accentColor = balColor,
-                                showBottomAccentStrip = true,
-                                contentPadding = PaddingValues(12.dp),
-                                onClick = { onOpenCustomerDetail(customer.id) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("hisab_customer_card_${customer.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(balColor.copy(alpha = 0.18f))
-                                            .border(1.dp, balColor.copy(alpha = 0.5f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = customer.name.take(1).uppercase(),
-                                            color = balColor,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = customer.name,
-                                            color = TextPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${customer.phone} • ${customer.category}",
-                                            color = TextSecondary,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (summary.transactionCount == 0) {
-                                                "No entries yet"
-                                            } else {
-                                                "${summary.transactionCount} entries • ${HisabLedgerCalculator.formatDateOnly(summary.lastTransactionAt ?: customer.updatedAt)}"
-                                            },
-                                            color = TextTertiary,
-                                            fontSize = 10.sp
-                                        )
-                                    }
-
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = HisabLedgerCalculator.formatRupees(abs(summary.netBalancePaise)),
-                                            color = balColor,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = balTag,
-                                            color = balColor.copy(alpha = 0.85f),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-
-                                    Box {
-                                        IconButton(
-                                            onClick = { menuOpen = true },
-                                            modifier = Modifier
-                                                .size(42.dp)
-                                                .testTag("hisab_customer_menu_${customer.id}")
-                                        ) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = "Customer options", tint = TextSecondary)
+                                        "No parties matched your current search or filter."
+                                    },
+                                    accentColor = receivableAccent,
+                                    actionLabel = if (customers.isEmpty()) "Add First Customer" else "Reset Filters",
+                                    onAction = {
+                                        if (customers.isEmpty()) {
+                                            showAddCustomerDialog = true
+                                        } else {
+                                            searchQuery = ""
+                                            filterMode = "all"
                                         }
-                                        DropdownMenu(
-                                            expanded = menuOpen,
-                                            onDismissRequest = { menuOpen = false },
-                                            modifier = Modifier.background(SurfaceElevated)
+                                    }
+                                )
+                            }
+                        } else {
+                            itemsIndexed(filteredSummaries, key = { _, s -> s.customer.id }) { _, summary ->
+                                val customer = summary.customer
+                                var menuOpen by remember { mutableStateOf(false) }
+                                val balColor = when {
+                                    summary.netBalancePaise > 0L -> receivableAccent
+                                    summary.netBalancePaise < 0L -> payableAccent
+                                    else -> palette.textSecondary
+                                }
+                                val balTag = when {
+                                    summary.netBalancePaise > 0L -> "To Receive"
+                                    summary.netBalancePaise < 0L -> "To Pay"
+                                    else -> "Settled"
+                                }
+
+                                AuraPremiumCard(
+                                    accentColor = balColor,
+                                    showBottomAccentStrip = true,
+                                    contentPadding = PaddingValues(11.dp),
+                                    onClick = { onOpenCustomerDetail(customer.id) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("hisab_customer_card_${customer.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(balColor.copy(alpha = 0.14f))
+                                                .border(1.dp, balColor.copy(alpha = 0.45f), CircleShape),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Open Account Details", color = TextPrimary) },
-                                                leadingIcon = { Icon(Icons.Default.ReceiptLong, null, tint = CyanNeon) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    onOpenCustomerDetail(customer.id)
-                                                }
+                                            Text(
+                                                text = customer.name.take(1).uppercase(),
+                                                color = balColor,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.ExtraBold
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Edit Customer", color = TextPrimary) },
-                                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = BlueNeon) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    editTargetCustomer = customer
-                                                }
+                                        }
+                                        Spacer(modifier = Modifier.width(11.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = customer.name,
+                                                color = palette.textPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Send Payment Reminder", color = TextPrimary) },
-                                                leadingIcon = { Icon(Icons.Default.NotificationsActive, null, tint = AmberNeon) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    reminderTargetSummary = summary
-                                                }
+                                            Text(
+                                                text = "${customer.phone} • ${customer.category}",
+                                                color = palette.textSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Generate & Share PDF", color = TextPrimary) },
-                                                leadingIcon = { Icon(Icons.Default.PictureAsPdf, null, tint = VioletNeon) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    scope.launch {
-                                                        val txList = repository.getTransactionsForCustomerChronological(customer.id)
-                                                        val pdf = HisabPdfGenerator.generateCustomerStatementPdf(context, customer, txList)
-                                                        HisabShareHelper.shareFile(context, pdf, "application/pdf", "Share Statement PDF")
+                                            Text(
+                                                text = if (summary.transactionCount == 0) {
+                                                    "No entries yet"
+                                                } else {
+                                                    "${summary.transactionCount} entries • ${HisabLedgerCalculator.formatDateOnly(summary.lastTransactionAt ?: customer.updatedAt)}"
+                                                },
+                                                color = palette.textTertiary,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = HisabLedgerCalculator.formatRupees(abs(summary.netBalancePaise)),
+                                                color = balColor,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = balTag,
+                                                color = balColor.copy(alpha = 0.85f),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+
+                                        Box {
+                                            IconButton(
+                                                onClick = { menuOpen = true },
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .testTag("hisab_customer_menu_${customer.id}")
+                                            ) {
+                                                Icon(Icons.Default.MoreVert, contentDescription = "Customer options", tint = palette.textSecondary)
+                                            }
+                                            DropdownMenu(
+                                                expanded = menuOpen,
+                                                onDismissRequest = { menuOpen = false },
+                                                modifier = Modifier.background(palette.surfaceElevated)
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Open Account Details", color = palette.textPrimary) },
+                                                    leadingIcon = { Icon(Icons.Default.ReceiptLong, null, tint = palette.primaryAccent) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        onOpenCustomerDetail(customer.id)
                                                     }
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Delete Customer", color = RoseNeon) },
-                                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = RoseNeon) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    deleteTargetCustomer = customer
-                                                }
-                                            )
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Edit Customer", color = palette.textPrimary) },
+                                                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = BlueNeon) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        editTargetCustomer = customer
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Send Payment Reminder", color = palette.textPrimary) },
+                                                    leadingIcon = { Icon(Icons.Default.NotificationsActive, null, tint = AmberNeon) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        reminderTargetSummary = summary
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Generate & Share PDF", color = palette.textPrimary) },
+                                                    leadingIcon = { Icon(Icons.Default.PictureAsPdf, null, tint = VioletNeon) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        scope.launch {
+                                                            val txList = repository.getTransactionsForCustomerChronological(customer.id)
+                                                            val pdf = HisabPdfGenerator.generateCustomerStatementPdf(context, customer, txList)
+                                                            HisabShareHelper.shareFile(context, pdf, "application/pdf", "Share Statement PDF")
+                                                        }
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Delete Customer", color = payableAccent) },
+                                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = payableAccent) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        deleteTargetCustomer = customer
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                "transactions" -> {
-                    if (filteredTransactions.isEmpty()) {
-                        item(key = "hisab_empty_tx") {
-                            AuraEmptyStateCard(
-                                icon = Icons.Default.ReceiptLong,
-                                title = "No Transactions Found",
-                                subtitle = "Open any customer to record Received or Given entries.",
-                                accentColor = VioletNeon
-                            )
-                        }
-                    } else {
-                        itemsIndexed(filteredTransactions.take(150), key = { _, tx -> tx.id }) { _, tx ->
-                            val cust = customersById[tx.customerId]
-                            val isReceivableIncrease = HisabTransactionEntity.isReceivableIncrease(tx.type)
-                            val typeLabel = HisabTransactionEntity.displayLabel(tx.type)
-                            val accent = if (!isReceivableIncrease) EmeraldNeon else RoseNeon
-                            AuraPremiumCard(
-                                accentColor = accent,
-                                contentPadding = PaddingValues(12.dp),
-                                onClick = { if (cust != null) onOpenCustomerDetail(cust.id) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                    "transactions" -> {
+                        if (filteredTransactions.isEmpty()) {
+                            item(key = "hisab_empty_tx") {
+                                AuraEmptyStateCard(
+                                    icon = Icons.Default.ReceiptLong,
+                                    title = "No Transactions Found",
+                                    subtitle = "Open any customer to record Received or Given entries.",
+                                    accentColor = VioletNeon
+                                )
+                            }
+                        } else {
+                            itemsIndexed(filteredTransactions.take(150), key = { _, tx -> tx.id }) { _, tx ->
+                                val cust = customersById[tx.customerId]
+                                val isReceivableIncrease = HisabTransactionEntity.isReceivableIncrease(tx.type)
+                                val typeLabel = HisabTransactionEntity.displayLabel(tx.type)
+                                val accent = if (!isReceivableIncrease) receivableAccent else payableAccent
+                                AuraPremiumCard(
+                                    accentColor = accent,
+                                    contentPadding = PaddingValues(11.dp),
+                                    onClick = { if (cust != null) onOpenCustomerDetail(cust.id) }
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        AuraAccentStrip(color = accent, height = 34.dp)
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column {
-                                            Text(
-                                                text = cust?.name ?: "Party",
-                                                color = TextPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp
-                                            )
-                                            if (tx.description.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            AuraAccentStrip(color = accent, height = 32.dp)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
                                                 Text(
-                                                    text = tx.description,
-                                                    color = TextSecondary,
-                                                    fontSize = 12.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    text = cust?.name ?: "Party",
+                                                    color = palette.textPrimary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp
+                                                )
+                                                if (tx.description.isNotBlank()) {
+                                                    Text(
+                                                        text = tx.description,
+                                                        color = palette.textSecondary,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    text = HisabLedgerCalculator.formatDateTime(tx.timestamp),
+                                                    color = palette.textTertiary,
+                                                    fontSize = 10.sp
                                                 )
                                             }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
                                             Text(
-                                                text = HisabLedgerCalculator.formatDateTime(tx.timestamp),
-                                                color = TextTertiary,
+                                                text = (if (!isReceivableIncrease) "+ " else "- ") + HisabLedgerCalculator.formatRupees(tx.amountPaise),
+                                                color = accent,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = typeLabel,
+                                                color = accent.copy(alpha = 0.85f),
                                                 fontSize = 10.sp
                                             )
                                         }
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = (if (!isReceivableIncrease) "+ " else "- ") + HisabLedgerCalculator.formatRupees(tx.amountPaise),
-                                            color = accent,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = typeLabel,
-                                            color = accent.copy(alpha = 0.85f),
-                                            fontSize = 10.sp
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                "reminders" -> {
-                    if (reminders.isEmpty()) {
-                        item(key = "hisab_empty_reminders") {
-                            AuraEmptyStateCard(
-                                icon = Icons.Default.NotificationsActive,
-                                title = "No Scheduled Reminders",
-                                subtitle = "Schedule payment reminders from any customer's menu or account details page.",
-                                accentColor = AmberNeon
-                            )
-                        }
-                    } else {
-                        itemsIndexed(reminders, key = { _, r -> r.id }) { _, rem ->
-                            AuraPremiumCard(
-                                accentColor = if (rem.isCompleted) TextSecondary else AmberNeon,
-                                contentPadding = PaddingValues(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                    "reminders" -> {
+                        if (reminders.isEmpty()) {
+                            item(key = "hisab_empty_reminders") {
+                                AuraEmptyStateCard(
+                                    icon = Icons.Default.NotificationsActive,
+                                    title = "No Scheduled Reminders",
+                                    subtitle = "Schedule payment reminders from any customer's menu or account details page.",
+                                    accentColor = AmberNeon
+                                )
+                            }
+                        } else {
+                            itemsIndexed(reminders, key = { _, r -> r.id }) { _, rem ->
+                                AuraPremiumCard(
+                                    accentColor = if (rem.isCompleted) palette.textSecondary else AmberNeon,
+                                    contentPadding = PaddingValues(11.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${rem.customerName} • ${HisabLedgerCalculator.formatRupees(rem.amountPaise)}",
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp
-                                        )
-                                        Text(
-                                            text = rem.message,
-                                            color = TextSecondary,
-                                            fontSize = 12.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "Due: ${HisabLedgerCalculator.formatDateTime(rem.scheduledAt)}",
-                                            color = AmberNeon,
-                                            fontSize = 10.sp
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            HisabReminderScheduler.cancelReminder(context, rem.id)
-                                            scope.launch { repository.deleteHisabReminder(rem.id) }
-                                            Toast.makeText(context, "Reminder removed", Toast.LENGTH_SHORT).show()
-                                        }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete reminder", tint = RoseNeon)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${rem.customerName} • ${HisabLedgerCalculator.formatRupees(rem.amountPaise)}",
+                                                color = palette.textPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            )
+                                            Text(
+                                                text = rem.message,
+                                                color = palette.textSecondary,
+                                                fontSize = 12.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Due: ${HisabLedgerCalculator.formatDateTime(rem.scheduledAt)}",
+                                                color = AmberNeon,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                HisabReminderScheduler.cancelReminder(context, rem.id)
+                                                scope.launch { repository.deleteHisabReminder(rem.id) }
+                                                AuraHaptics.performConfirmAction(view, context, uiSettings.hapticFeedbackEnabled)
+                                                Toast.makeText(context, "Reminder removed", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete reminder", tint = payableAccent)
+                                        }
                                     }
                                 }
                             }
@@ -694,15 +752,18 @@ fun HisabDashboardScreen(
 
         // Independent Bottom-Right FAB for My Hisab ONLY
         ExtendedFloatingActionButton(
-            onClick = { showAddCustomerDialog = true },
-            containerColor = EmeraldNeon,
-            contentColor = ObsidianBg,
-            shape = RoundedCornerShape(16.dp),
-            icon = { Icon(Icons.Default.PersonAdd, contentDescription = "Add Customer", modifier = Modifier.size(20.dp)) },
+            onClick = {
+                AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
+                showAddCustomerDialog = true
+            },
+            containerColor = receivableAccent,
+            contentColor = Color.White,
+            shape = RoundedCornerShape(14.dp),
+            icon = { Icon(Icons.Default.PersonAdd, contentDescription = "Add Customer", modifier = Modifier.size(19.dp)) },
             text = { Text("Add Customer", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 18.dp, bottom = 92.dp)
+                .padding(end = 16.dp, bottom = 92.dp)
                 .testTag("hisab_fab_add_customer")
         )
     }
@@ -714,6 +775,7 @@ fun HisabDashboardScreen(
             onSaved = { saved ->
                 showAddCustomerDialog = false
                 editTargetCustomer = null
+                AuraHaptics.performConfirmAction(view, context, uiSettings.hapticFeedbackEnabled)
                 Toast.makeText(context, "Saved ${saved.name}", Toast.LENGTH_SHORT).show()
             },
             onDismiss = {
@@ -726,12 +788,12 @@ fun HisabDashboardScreen(
     deleteTargetCustomer?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTargetCustomer = null },
-            containerColor = SurfaceElevated,
-            title = { Text("Delete Customer?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            containerColor = palette.surface,
+            title = { Text("Delete Customer?", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "Deleting \"${target.name}\" will permanently remove their profile and all linked ledger transactions.",
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 13.sp
                 )
             },
@@ -740,16 +802,17 @@ fun HisabDashboardScreen(
                     onClick = {
                         scope.launch { repository.deleteHisabCustomer(target.id) }
                         deleteTargetCustomer = null
+                        AuraHaptics.performConfirmAction(view, context, uiSettings.hapticFeedbackEnabled)
                         Toast.makeText(context, "Customer deleted", Toast.LENGTH_SHORT).show()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = RoseNeon, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = payableAccent, contentColor = Color.White)
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTargetCustomer = null }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = palette.textSecondary)
                 }
             }
         )
@@ -779,6 +842,7 @@ fun HisabDashboardScreen(
                     scope.launch {
                         repository.saveHisabReminder(reminder)
                         val scheduled = HisabReminderScheduler.scheduleReminder(context, reminder)
+                        AuraHaptics.performConfirmAction(view, context, uiSettings.hapticFeedbackEnabled)
                         Toast.makeText(
                             context,
                             if (scheduled) "Reminder scheduled" else "Reminder saved locally",
@@ -807,57 +871,39 @@ fun HisabDashboardScreen(
 }
 
 @Composable
-private fun DashboardMoneyCard(
+private fun CompactMoneyTile(
     title: String,
     amount: String,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    AuraPremiumCard(
-        accentColor = accent,
-        showBottomAccentStrip = true,
-        contentPadding = PaddingValues(12.dp),
-        modifier = modifier
-    ) {
-        Text(
-            text = title,
-            color = TextSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = amount,
-            color = accent,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun MiniStatTile(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
+    val palette = LocalAuraPalette.current
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SurfaceDark.copy(alpha = 0.88f),
+        color = palette.surface,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            Text(value, color = accent, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-            Text(label, color = TextSecondary, fontSize = 10.sp)
+            Text(
+                text = title,
+                color = palette.textSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = amount,
+                color = accent,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

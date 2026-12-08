@@ -1,14 +1,19 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import com.example.data.model.AppTheme
 
 @Composable
@@ -20,7 +25,7 @@ fun MyApplicationTheme(
     content: @Composable () -> Unit
 ) {
     val target = AuraThemePalettes.paletteFor(appTheme)
-    val animDuration = if (reducedMotion) 0 else 380
+    val animDuration = if (reducedMotion) 0 else 280
     val animSpec = tween<Color>(durationMillis = animDuration)
 
     val bgTop by animateColorAsState(target.bgTop, animSpec, label = "bgTop")
@@ -34,6 +39,7 @@ fun MyApplicationTheme(
     val borderSubtle by animateColorAsState(target.borderSubtle, animSpec, label = "borderSubtle")
     val textPrimary by animateColorAsState(target.textPrimary, animSpec, label = "textPrimary")
     val textSecondary by animateColorAsState(target.textSecondary, animSpec, label = "textSecondary")
+    val textTertiary by animateColorAsState(target.textTertiary, animSpec, label = "textTertiary")
 
     val animatedPalette = AuraPalette(
         bgTop = bgTop,
@@ -47,30 +53,69 @@ fun MyApplicationTheme(
         borderSubtle = borderSubtle,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
-        onAccent = target.onAccent
+        textTertiary = textTertiary,
+        onAccent = target.onAccent,
+        isLight = target.isLight
     )
 
-    val colorScheme = darkColorScheme(
-        primary = animatedPalette.primaryAccent,
-        onPrimary = animatedPalette.onAccent,
-        primaryContainer = animatedPalette.surfaceElevated,
-        onPrimaryContainer = animatedPalette.primaryAccent,
-        secondary = animatedPalette.secondaryAccent,
-        onSecondary = Color.White,
-        secondaryContainer = animatedPalette.surface,
-        onSecondaryContainer = animatedPalette.textPrimary,
-        tertiary = animatedPalette.tertiaryAccent,
-        onTertiary = animatedPalette.onAccent,
-        background = animatedPalette.bgBottom,
-        onBackground = animatedPalette.textPrimary,
-        surface = animatedPalette.surface,
-        onSurface = animatedPalette.textPrimary,
-        surfaceVariant = animatedPalette.surfaceElevated,
-        onSurfaceVariant = animatedPalette.textSecondary,
-        outline = animatedPalette.borderSubtle,
-        error = RoseNeon,
-        onError = Color.White
-    )
+    val colorScheme = if (target.isLight) {
+        lightColorScheme(
+            primary = animatedPalette.primaryAccent,
+            onPrimary = animatedPalette.onAccent,
+            primaryContainer = animatedPalette.surfaceElevated,
+            onPrimaryContainer = animatedPalette.primaryAccent,
+            secondary = animatedPalette.secondaryAccent,
+            onSecondary = animatedPalette.onAccent,
+            secondaryContainer = animatedPalette.surface,
+            onSecondaryContainer = animatedPalette.textPrimary,
+            tertiary = animatedPalette.tertiaryAccent,
+            onTertiary = animatedPalette.onAccent,
+            background = animatedPalette.bgBottom,
+            onBackground = animatedPalette.textPrimary,
+            surface = animatedPalette.surface,
+            onSurface = animatedPalette.textPrimary,
+            surfaceVariant = animatedPalette.surfaceElevated,
+            onSurfaceVariant = animatedPalette.textSecondary,
+            outline = animatedPalette.borderSubtle,
+            error = RoseNeon,
+            onError = Color.White
+        )
+    } else {
+        darkColorScheme(
+            primary = animatedPalette.primaryAccent,
+            onPrimary = animatedPalette.onAccent,
+            primaryContainer = animatedPalette.surfaceElevated,
+            onPrimaryContainer = animatedPalette.primaryAccent,
+            secondary = animatedPalette.secondaryAccent,
+            onSecondary = Color.White,
+            secondaryContainer = animatedPalette.surface,
+            onSecondaryContainer = animatedPalette.textPrimary,
+            tertiary = animatedPalette.tertiaryAccent,
+            onTertiary = animatedPalette.onAccent,
+            background = animatedPalette.bgBottom,
+            onBackground = animatedPalette.textPrimary,
+            surface = animatedPalette.surface,
+            onSurface = animatedPalette.textPrimary,
+            surfaceVariant = animatedPalette.surfaceElevated,
+            onSurfaceVariant = animatedPalette.textSecondary,
+            outline = animatedPalette.borderSubtle,
+            error = RoseNeon,
+            onError = Color.White
+        )
+    }
+
+    // Sync system status bar & navigation bar icon brightness with light/dark themes
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = target.isLight
+                controller.isAppearanceLightNavigationBars = target.isLight
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalAuraPalette provides animatedPalette) {
         MaterialTheme(

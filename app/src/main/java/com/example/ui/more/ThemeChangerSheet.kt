@@ -252,19 +252,65 @@ fun ThemeChangerDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                var themeFilter by remember { mutableStateOf("all") }
+                val displayedThemes = remember(themeFilter) {
+                    when (themeFilter) {
+                        "simple" -> AppTheme.simplePresets
+                        "signature" -> AppTheme.signatureThemes
+                        else -> AppTheme.entries
+                    }
+                }
 
-                // 15-THEME PREVIEW GRID
+                // Filter bar: All | Simple (7) | Signature (15)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "all" to "All (${AppTheme.entries.size})",
+                        "simple" to "Simple (${AppTheme.simplePresets.size})",
+                        "signature" to "Signature (${AppTheme.signatureThemes.size})"
+                    ).forEach { (id, label) ->
+                        val active = themeFilter == id
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) previewPalette.primaryAccent.copy(alpha = 0.18f) else activePalette.surface,
+                            border = BorderStroke(1.dp, if (active) previewPalette.primaryAccent else activePalette.borderSubtle),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { themeFilter = id }
+                                .testTag("theme_filter_$id")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) previewPalette.primaryAccent else activePalette.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // THEME PREVIEW GRID (Simple Professional Presets appear first)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp),
+                        .height(300.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
-                    items(AppTheme.entries, key = { it.name }) { theme ->
+                    items(displayedThemes, key = { it.name }) { theme ->
                         val p = AuraThemePalettes.paletteFor(theme)
                         val isSelected = selectedCandidate == theme
                         val isApplied = currentTheme == theme

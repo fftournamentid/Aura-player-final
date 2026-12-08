@@ -61,6 +61,27 @@ fun ThemeBackdrop(
         )
 
         when (theme) {
+            // Simple Professional Presets: crisp solid/minimal surface with zero distracting waves
+            AppTheme.AMOLED_BLACK_CYAN,
+            AppTheme.BLACK_WHITE,
+            AppTheme.WHITE_BLACK,
+            AppTheme.ORANGE_WHITE,
+            AppTheme.NAVY_BLUE_WHITE,
+            AppTheme.DARK_GREY_ORANGE,
+            AppTheme.PURPLE_WHITE -> {
+                // Clean minimal top accent hairline glow (very subtle, lightweight)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            palette.primaryAccent.copy(alpha = if (palette.isLight) 0.05f else 0.04f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = h * 0.22f
+                    )
+                )
+            }
+
             AppTheme.AURORA_GLOW -> {
                 for (band in 0 until 3) {
                     val path = Path()

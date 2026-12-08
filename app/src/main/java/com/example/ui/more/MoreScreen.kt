@@ -313,6 +313,11 @@ fun MoreScreen(
 
         val mediaStatusBadge = if (permissionState.hasAllFullMediaAccess) "Full Access" else "Action Needed"
 
+        val palette = LocalAuraPalette.current
+        var resetConfirmTitle by remember { mutableStateOf<String?>(null) }
+        var resetConfirmMessage by remember { mutableStateOf("") }
+        var pendingResetAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -322,7 +327,7 @@ fun MoreScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 10.dp, end = 52.dp),
+                    .padding(top = 12.dp, bottom = 8.dp, end = 52.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -334,20 +339,20 @@ fun MoreScreen(
                         Icon(
                             imageVector = Icons.Default.Menu,
                             contentDescription = "Open Sidebar",
-                            tint = TextPrimary
+                            tint = palette.textPrimary
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Column {
                         Text(
-                            text = "Settings Dashboard",
-                            color = TextPrimary,
-                            fontSize = 20.sp,
+                            text = "Settings & Services",
+                            color = palette.textPrimary,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Tap any card or Edit to open dedicated settings",
-                            color = CyanBright,
+                            text = "Backup, transfer, assistant & app preferences",
+                            color = palette.primaryAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -357,24 +362,40 @@ fun MoreScreen(
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
                 contentPadding = PaddingValues(bottom = 116.dp)
             ) {
-                item(key = "section_cloud_ai") {
-                    DashboardGroupLabel("CLOUD BACKUP & INTELLIGENCE", CyanNeon)
+                // 1. PRIORITY SERVICES AT TOP: Google Drive, File/Video Transfer, Backup, Assistant & Voice
+                item(key = "section_services_top") {
+                    DashboardGroupLabel("SERVICES, BACKUP & TRANSFER", palette.primaryAccent)
                 }
 
                 item(key = "card_google_drive") {
                     SettingsDashboardCard(
                         icon = if (driveState.isConnected) Icons.Default.CloudDone else Icons.Default.CloudQueue,
                         title = "Google Drive Backup & Sync",
-                        description = "OAuth 2.0 PKCE backup for Notebook, My Hisaab & settings",
+                        description = "Cloud sync & backup/restore for Notebook, My Hisaab & settings",
                         currentValue = driveStatusBadge,
-                        accent = if (driveState.isConnected) EmeraldNeon else CyanNeon,
+                        accent = if (driveState.isConnected) EmeraldNeon else palette.primaryAccent,
                         testTag = "more_card_google_drive",
                         onOpenDetail = {
                             AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
                             onSelectDetailSection(MoreDetailSection.GOOGLE_DRIVE)
+                        }
+                    )
+                }
+
+                item(key = "card_p2p") {
+                    SettingsDashboardCard(
+                        icon = Icons.Default.FlashOn,
+                        title = "File & Video Transfer (P2P)",
+                        description = "Offline direct file/video sharing, 200% boost & audio tools",
+                        currentValue = "Offline Transfer Ready",
+                        accent = AmberNeon,
+                        testTag = "more_card_p2p",
+                        onOpenDetail = {
+                            AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
+                            onSelectDetailSection(MoreDetailSection.P2P_TRANSFER)
                         }
                     )
                 }
@@ -390,6 +411,15 @@ fun MoreScreen(
                         onOpenDetail = {
                             AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
                             onSelectDetailSection(MoreDetailSection.GEMINI_ASSISTANT)
+                        },
+                        onReset = {
+                            resetConfirmTitle = "Reset Assistant Mode?"
+                            resetConfirmMessage = "Switch Intelligent App Assistant back to Local-Only mode without deleting your saved notes."
+                            pendingResetAction = {
+                                preferences.setGeminiLocalOnlyMode(true)
+                                AuraHaptics.performConfirmAction(view, context, uiSettings.hapticFeedbackEnabled)
+                                Toast.makeText(context, "Assistant set to Local-Only mode", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     )
                 }
@@ -409,9 +439,35 @@ fun MoreScreen(
                     )
                 }
 
+                // 2. APPEARANCE & APP SETTINGS BELOW
                 item(key = "section_personalization") {
                     Spacer(modifier = Modifier.height(4.dp))
-                    DashboardGroupLabel("DISPLAY, HAPTICS & APPEARANCE", VioletNeon)
+                    DashboardGroupLabel("APPEARANCE & APP SETTINGS", palette.secondaryAccent)
+                }
+
+                item(key = "card_appearance") {
+                    SettingsDashboardCard(
+                        icon = Icons.Default.Palette,
+                        title = "Themes, Cursor & Music Bubble",
+                        description = "${AppTheme.entries.size} simple & neon themes, UI cursor & floating orb",
+                        currentValue = uiSettings.selectedTheme.displayName,
+                        accent = palette.primaryAccent,
+                        testTag = "more_card_appearance",
+                        onOpenDetail = {
+                            AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
+                            onSelectDetailSection(MoreDetailSection.APPEARANCE_CONTROLS)
+                        },
+                        onReset = {
+                            resetConfirmTitle = "Reset Theme & Visuals?"
+                            resetConfirmMessage = "Restore the default Cyberpunk Neon theme and reset floating bubble visibility."
+                            pendingResetAction = {
+                                onSelectTheme(AppTheme.CYBERPUNK_NEON)
+                                onRestoreHiddenBubble()
+                                AuraHaptics.performConfirmAction(view, context, uiSettings.hapticFeedbackEnabled)
+                                Toast.makeText(context, "Appearance reset to default", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
                 }
 
                 item(key = "card_performance_haptics") {
@@ -425,28 +481,20 @@ fun MoreScreen(
                         onOpenDetail = {
                             AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
                             onSelectDetailSection(MoreDetailSection.PERFORMANCE_HAPTICS)
+                        },
+                        onReset = {
+                            resetConfirmTitle = "Reset Performance Settings?"
+                            resetConfirmMessage = "Restore default playback speed (1.0x), adaptive refresh rate, and haptic feedback."
+                            pendingResetAction = {
+                                preferences.setPlaybackDefaultSpeed(1.0f)
+                                preferences.setHapticFeedbackEnabled(true)
+                                preferences.setHighRefreshRateEnabled(true)
+                                onHighRefreshRateChanged(true)
+                                AuraHaptics.performConfirmAction(view, context, true)
+                                Toast.makeText(context, "Performance settings restored", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     )
-                }
-
-                item(key = "card_appearance") {
-                    SettingsDashboardCard(
-                        icon = Icons.Default.Palette,
-                        title = "Themes, Cursor & Music Bubble",
-                        description = "15 dark neon themes, UI cursor & floating orb controls",
-                        currentValue = uiSettings.selectedTheme.displayName,
-                        accent = VioletNeon,
-                        testTag = "more_card_appearance",
-                        onOpenDetail = {
-                            AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
-                            onSelectDetailSection(MoreDetailSection.APPEARANCE_CONTROLS)
-                        }
-                    )
-                }
-
-                item(key = "section_productivity") {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    DashboardGroupLabel("TOOLS, LIBRARY & PERSONAL DATA", EmeraldNeon)
                 }
 
                 item(key = "card_notebook_hisab") {
@@ -468,9 +516,9 @@ fun MoreScreen(
                     SettingsDashboardCard(
                         icon = Icons.Default.QrCode2,
                         title = "QR Code Studio",
-                        description = "Generate styled QR codes (URL, Wi-Fi, Contact) & scan",
+                        description = "Templates, custom colors, center logo & offline scanner",
                         currentValue = "Top-Right Pin",
-                        accent = CyanNeon,
+                        accent = palette.primaryAccent,
                         testTag = "more_card_qr",
                         onOpenDetail = {
                             AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
@@ -494,21 +542,6 @@ fun MoreScreen(
                     )
                 }
 
-                item(key = "card_p2p") {
-                    SettingsDashboardCard(
-                        icon = Icons.Default.FlashOn,
-                        title = "P2P Transfer & Audio Equalizer",
-                        description = "Offline PIN transfer, 200% boost & sleep timer drawer",
-                        currentValue = "Offline Tools",
-                        accent = AmberNeon,
-                        testTag = "more_card_p2p",
-                        onOpenDetail = {
-                            AuraHaptics.performTapConfirm(view, context, uiSettings.hapticFeedbackEnabled)
-                            onSelectDetailSection(MoreDetailSection.P2P_TRANSFER)
-                        }
-                    )
-                }
-
                 item(key = "card_storage_info") {
                     SettingsDashboardCard(
                         icon = Icons.Default.Storage,
@@ -525,9 +558,47 @@ fun MoreScreen(
                 }
             }
         }
+
+        // Reset Confirmation Dialog triggered from three-dot overflow menu
+        resetConfirmTitle?.let { title ->
+            AlertDialog(
+                onDismissRequest = {
+                    resetConfirmTitle = null
+                    pendingResetAction = null
+                },
+                containerColor = palette.surface,
+                title = { Text(title, color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text(resetConfirmMessage, color = palette.textSecondary, fontSize = 13.sp) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            pendingResetAction?.invoke()
+                            resetConfirmTitle = null
+                            pendingResetAction = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.primaryAccent,
+                            contentColor = palette.onAccent
+                        )
+                    ) {
+                        Text("Confirm Reset", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            resetConfirmTitle = null
+                            pendingResetAction = null
+                        }
+                    ) {
+                        Text("Cancel", color = palette.textSecondary)
+                    }
+                }
+            )
+        }
     }
 
-    // 15-Theme Live Preview Theme Changer Dialog
+    // Full Theme Studio Live Preview Dialog
     if (showThemeModal) {
         ThemeChangerDialog(
             currentTheme = uiSettings.selectedTheme,
@@ -562,39 +633,45 @@ private fun SettingsDashboardCard(
     currentValue: String,
     accent: Color,
     testTag: String,
-    onOpenDetail: () -> Unit
+    onOpenDetail: () -> Unit,
+    onReset: (() -> Unit)? = null
 ) {
+    val palette = LocalAuraPalette.current
     var menuExpanded by remember { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceDark.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.34f)),
+        shape = RoundedCornerShape(14.dp),
+        color = palette.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (palette.isLight) palette.borderSubtle else accent.copy(alpha = 0.28f)
+        ),
+        shadowElevation = if (palette.isLight) 1.dp else 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onOpenDetail)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.16f))
-                    .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(12.dp)),
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = if (palette.isLight) 0.12f else 0.16f))
+                    .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -603,7 +680,7 @@ private fun SettingsDashboardCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    color = TextPrimary,
+                    color = palette.textPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -611,12 +688,12 @@ private fun SettingsDashboardCard(
                 )
                 Text(
                     text = description,
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = currentValue,
                     color = accent,
@@ -627,62 +704,54 @@ private fun SettingsDashboardCard(
                 )
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
 
-            // Explicit Edit action button + three-dot menu
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = accent.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onOpenDetail)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Edit $title",
-                        tint = accent,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Edit",
-                        color = accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
+            // Clean Three-Dot Overflow Menu ONLY (no permanently visible Edit button clutter)
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("${testTag}_overflow")
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More options",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = "Options for $title",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(SurfaceElevated)
+                    modifier = Modifier.background(palette.surfaceElevated)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Open & Edit Settings", color = TextPrimary, fontSize = 13.sp) },
+                        text = { Text("Edit", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
                         leadingIcon = { Icon(Icons.Default.Edit, null, tint = accent, modifier = Modifier.size(16.dp)) },
                         onClick = {
                             menuExpanded = false
                             onOpenDetail()
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text("Open Details", color = palette.textPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Info, null, tint = palette.textSecondary, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenDetail()
+                        }
+                    )
+                    if (onReset != null) {
+                        DropdownMenuItem(
+                            text = { Text("Reset to Default", color = RoseNeon, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Default.Refresh, null, tint = RoseNeon, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onReset()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -716,12 +785,12 @@ private fun MoreDetailScaffold(
                 onClick = onBack,
                 modifier = Modifier.testTag("more_detail_back_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
             }
             Spacer(modifier = Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, color = TextSecondary, fontSize = 11.sp)
+                Text(title, color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(subtitle, color = palette.textSecondary, fontSize = 11.sp)
             }
         }
 

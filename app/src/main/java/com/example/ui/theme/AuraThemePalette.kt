@@ -18,11 +18,138 @@ data class AuraPalette(
     val borderSubtle: Color,
     val textPrimary: Color = Color(0xFFF3F6FC),
     val textSecondary: Color = Color(0xFFA0AEC0),
-    val onAccent: Color = Color(0xFF060911)
+    val textTertiary: Color = Color(0xFF718096),
+    val onAccent: Color = Color(0xFF060911),
+    val isLight: Boolean = false
 )
 
 object AuraThemePalettes {
     fun paletteFor(theme: AppTheme): AuraPalette = when (theme) {
+        // ============================================================
+        // 7 SIMPLE PROFESSIONAL PRESETS (Clean contrast, no glass clutter)
+        // ============================================================
+        AppTheme.AMOLED_BLACK_CYAN -> AuraPalette(
+            bgTop = Color(0xFF000000),
+            bgMid = Color(0xFF000000),
+            bgBottom = Color(0xFF000000),
+            surface = Color(0xFF0B0E14),
+            surfaceElevated = Color(0xFF121822),
+            primaryAccent = Color(0xFF06B6D4),
+            secondaryAccent = Color(0xFF22D3EE),
+            tertiaryAccent = Color(0xFF38BDF8),
+            borderSubtle = Color(0xFF1C2736),
+            textPrimary = Color(0xFFF8FAFC),
+            textSecondary = Color(0xFF94A3B8),
+            textTertiary = Color(0xFF64748B),
+            onAccent = Color(0xFF041016),
+            isLight = false
+        )
+
+        AppTheme.BLACK_WHITE -> AuraPalette(
+            bgTop = Color(0xFF050505),
+            bgMid = Color(0xFF080808),
+            bgBottom = Color(0xFF050505),
+            surface = Color(0xFF111111),
+            surfaceElevated = Color(0xFF1B1B1B),
+            primaryAccent = Color(0xFFFFFFFF),
+            secondaryAccent = Color(0xFFD4D4D8),
+            tertiaryAccent = Color(0xFFA1A1AA),
+            borderSubtle = Color(0xFF2A2A2E),
+            textPrimary = Color(0xFFFFFFFF),
+            textSecondary = Color(0xFFB4B4BC),
+            textTertiary = Color(0xFF71717A),
+            onAccent = Color(0xFF09090B),
+            isLight = false
+        )
+
+        AppTheme.WHITE_BLACK -> AuraPalette(
+            bgTop = Color(0xFFF8FAFC),
+            bgMid = Color(0xFFF4F6F8),
+            bgBottom = Color(0xFFF1F5F9),
+            surface = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFF8FAFC),
+            primaryAccent = Color(0xFF111827),
+            secondaryAccent = Color(0xFF374151),
+            tertiaryAccent = Color(0xFF4B5563),
+            borderSubtle = Color(0xFFD1D5DB),
+            textPrimary = Color(0xFF0F172A),
+            textSecondary = Color(0xFF475569),
+            textTertiary = Color(0xFF64748B),
+            onAccent = Color(0xFFFFFFFF),
+            isLight = true
+        )
+
+        AppTheme.ORANGE_WHITE -> AuraPalette(
+            bgTop = Color(0xFFFFFBF7),
+            bgMid = Color(0xFFFFF7ED),
+            bgBottom = Color(0xFFFEF3E7),
+            surface = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFFFF7ED),
+            primaryAccent = Color(0xFFEA580C),
+            secondaryAccent = Color(0xFFF97316),
+            tertiaryAccent = Color(0xFFC2410C),
+            borderSubtle = Color(0xFFFED7AA),
+            textPrimary = Color(0xFF1C1917),
+            textSecondary = Color(0xFF57534E),
+            textTertiary = Color(0xFF78716C),
+            onAccent = Color(0xFFFFFFFF),
+            isLight = true
+        )
+
+        AppTheme.NAVY_BLUE_WHITE -> AuraPalette(
+            bgTop = Color(0xFFF8FAFF),
+            bgMid = Color(0xFFF1F5F9),
+            bgBottom = Color(0xFFEFF4FB),
+            surface = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFF1F5F9),
+            primaryAccent = Color(0xFF1E3A8A),
+            secondaryAccent = Color(0xFF2563EB),
+            tertiaryAccent = Color(0xFF1D4ED8),
+            borderSubtle = Color(0xFFCBD5E1),
+            textPrimary = Color(0xFF0F172A),
+            textSecondary = Color(0xFF475569),
+            textTertiary = Color(0xFF64748B),
+            onAccent = Color(0xFFFFFFFF),
+            isLight = true
+        )
+
+        AppTheme.DARK_GREY_ORANGE -> AuraPalette(
+            bgTop = Color(0xFF141518),
+            bgMid = Color(0xFF181A1E),
+            bgBottom = Color(0xFF121316),
+            surface = Color(0xFF1F2228),
+            surfaceElevated = Color(0xFF292D36),
+            primaryAccent = Color(0xFFF97316),
+            secondaryAccent = Color(0xFFFB923C),
+            tertiaryAccent = Color(0xFFF59E0B),
+            borderSubtle = Color(0xFF353A45),
+            textPrimary = Color(0xFFF5F6F8),
+            textSecondary = Color(0xFFB0B7C3),
+            textTertiary = Color(0xFF7D8594),
+            onAccent = Color(0xFF140A02),
+            isLight = false
+        )
+
+        AppTheme.PURPLE_WHITE -> AuraPalette(
+            bgTop = Color(0xFFFAF8FF),
+            bgMid = Color(0xFFF5F3FF),
+            bgBottom = Color(0xFFF3EFFB),
+            surface = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFF5F3FF),
+            primaryAccent = Color(0xFF7C3AED),
+            secondaryAccent = Color(0xFF8B5CF6),
+            tertiaryAccent = Color(0xFF6D28D9),
+            borderSubtle = Color(0xFFDDD6FE),
+            textPrimary = Color(0xFF1E1B4B),
+            textSecondary = Color(0xFF4C1D95),
+            textTertiary = Color(0xFF6B7280),
+            onAccent = Color(0xFFFFFFFF),
+            isLight = true
+        )
+
+        // ============================================================
+        // EXISTING SIGNATURE DARK THEMES
+        // ============================================================
         AppTheme.AURORA_GLOW -> AuraPalette(
             bgTop = Color(0xFF041418),
             bgMid = Color(0xFF072329),

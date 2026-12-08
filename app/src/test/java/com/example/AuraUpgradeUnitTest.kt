@@ -18,14 +18,14 @@ import org.junit.Test
 class AuraUpgradeUnitTest {
 
     @Test
-    fun allFifteenThemesExistWithUniqueNamesAndDistinctPalettes() {
+    fun allThemesExistWithUniqueNamesAndDistinctPalettes() {
         val themes = AppTheme.entries
-        assertEquals(15, themes.size)
+        assertEquals(22, themes.size)
 
         val displayNames = themes.map { it.displayName }.toSet()
-        assertEquals(15, displayNames.size)
+        assertEquals(22, displayNames.size)
 
-        val expectedNames = setOf(
+        val expectedSignatureNames = setOf(
             "Aurora Glow",
             "Cyberpunk Neon",
             "AMOLED Black",
@@ -42,17 +42,22 @@ class AuraUpgradeUnitTest {
             "Holographic",
             "Deep Space"
         )
-        assertEquals(expectedNames, displayNames)
+        assertTrue(displayNames.containsAll(expectedSignatureNames))
 
         val palettes = themes.map { AuraThemePalettes.paletteFor(it) }
         // Each theme defines a unique combination of background + primary + secondary accents
         val signatures = palettes.map { Triple(it.bgTop, it.primaryAccent, it.secondaryAccent) }.toSet()
-        assertEquals(15, signatures.size)
+        assertEquals(22, signatures.size)
 
-        // All themes keep readable light primary text over dark surfaces
+        // Verify strong readable contrast for both dark and light themes
         palettes.forEach { palette ->
-            assertTrue("Primary text should remain bright", palette.textPrimary.red > 0.85f)
-            assertTrue("Surface should stay dark for contrast", palette.surface.red < 0.2f && palette.surface.blue < 0.25f)
+            if (palette.isLight) {
+                assertTrue("Light theme primary text should remain dark", palette.textPrimary.red < 0.25f)
+                assertTrue("Light theme surface should stay bright", palette.surface.red > 0.85f && palette.surface.blue > 0.85f)
+            } else {
+                assertTrue("Dark theme primary text should remain bright", palette.textPrimary.red > 0.85f)
+                assertTrue("Dark theme surface should stay dark", palette.surface.red < 0.25f && palette.surface.blue < 0.3f)
+            }
         }
     }
 

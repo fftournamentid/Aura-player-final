@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,18 +82,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.CustomLabelEntity
 import com.example.data.model.MediaItem
 import com.example.data.model.PlaylistEntity
 import com.example.data.repository.AuraRepository
 import com.example.player.AuraAudioPlayer
+import com.example.ui.theme.LocalAuraPalette
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AuraAccentStrip
 import com.example.ui.components.AuraEmptyStateCard
@@ -260,6 +265,7 @@ fun MusicScreen(
                 .fillMaxSize()
                 .padding(horizontal = 14.dp)
         ) {
+            val palette = LocalAuraPalette.current
             // Top Header (reserves end space for permanent top-right QR shortcut)
             Row(
                 modifier = Modifier
@@ -269,22 +275,27 @@ fun MusicScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onOpenSidebar,
-                        modifier = Modifier.testTag("music_menu_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Menu,
-                            contentDescription = "Open Sidebar",
-                            tint = TextPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Image(
+                        painter = painterResource(id = R.drawable.aura_app_logo),
+                        contentDescription = "Aura Player Logo — Open Menu",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .border(
+                                1.2.dp,
+                                palette.primaryAccent.copy(alpha = 0.6f),
+                                RoundedCornerShape(11.dp)
+                            )
+                            .clickable(onClick = onOpenSidebar)
+                            .testTag("music_menu_button")
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "Aura Music",
-                            color = TextPrimary,
-                            fontSize = 20.sp,
+                            text = "Aura Player",
+                            color = palette.textPrimary,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(

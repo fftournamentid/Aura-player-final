@@ -6,17 +6,21 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -58,6 +62,15 @@ class MediaPlaybackService : Service() {
     private var lastLoadedArtworkUri: String? = null
     private var cachedArtworkBitmap: Bitmap? = null
     private var fallbackArtBitmap: Bitmap? = null
+    private var noisyReceiverRegistered: Boolean = false
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && audioPlayer.state.value.isPlaying) {
+                audioPlayer.pause()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -65,7 +78,21 @@ class MediaPlaybackService : Service() {
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         ensureNotificationChannel()
         initMediaSession()
+        registerNoisyReceiver()
         observePlayerState()
+    }
+
+    private fun registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                becomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            noisyReceiverRegistered = true
+        }
     }
 
     private fun initMediaSession() {
@@ -128,14 +155,21 @@ class MediaPlaybackService : Service() {
                 }
         }
 
-        // Keep MediaSession playback position synced for Android 13/14+ media scrub bar
+        // Keep MediaSession playback position & speed synced immediately on seek and periodically for Android 13/14 media scrub bar
         serviceScope.launch {
             audioPlayer.state
-                .map { (it.currentTime / 2f).toInt() to it.isPlaying }
+                .map {
+                    listOf(
+                        (it.currentTime / 1f).toInt(),
+                        it.isPlaying,
+                        it.seekRevision,
+                        it.playbackSpeed
+                    )
+                }
                 .distinctUntilChanged()
                 .collect {
                     val s = audioPlayer.state.value
-                    val track = s.currentTrack ?: return@collect
+                    if (s.currentTrack == null) return@collect
                     updatePlaybackStateOnly(
                         isPlaying = s.isPlaying,
                         positionMs = (s.currentTime * 1000f).toLong().coerceAtLeast(0L),
@@ -146,7 +180,8 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        when (action) {
             ACTION_PLAY_PAUSE -> {
                 audioPlayer.togglePlay()
             }
@@ -161,22 +196,40 @@ class MediaPlaybackService : Service() {
                 stopPlaybackNotification()
                 return START_NOT_STICKY
             }
-            else -> {
-                // ACTION_SYNC_PLAYBACK or initial startForegroundService call
-                val state = audioPlayer.state.value
-                val track = state.currentTrack
-                if (track != null) {
-                    updateMediaSessionState(
-                        track = track,
-                        isPlaying = state.isPlaying,
-                        positionMs = (state.currentTime * 1000f).toLong().coerceAtLeast(0L),
-                        durationSec = state.duration
-                    )
-                    postOrUpdateNotification(track, state.isPlaying, forceForeground = true)
-                } else {
-                    stopPlaybackNotification()
+        }
+
+        // Always fulfill startForegroundService contract promptly & keep lockscreen/notification in sync
+        val state = audioPlayer.state.value
+        val track = state.currentTrack
+        if (track != null) {
+            val posMs = (state.currentTime * 1000f).toLong().coerceAtLeast(0L)
+            updateMediaSessionState(
+                track = track,
+                isPlaying = state.isPlaying,
+                positionMs = posMs,
+                durationSec = state.duration
+            )
+            val mustPromoteForeground = !isForegroundActive && (
+                action == ACTION_SYNC_PLAYBACK ||
+                    action == ACTION_PLAY_PAUSE ||
+                    action == ACTION_NEXT ||
+                    action == ACTION_PREVIOUS ||
+                    action == null
+                )
+            postOrUpdateNotification(
+                track = track,
+                isPlaying = state.isPlaying,
+                forceForeground = mustPromoteForeground
+            )
+            // If user paused from a background notification PendingIntent, detach after fulfilling FGS start
+            if (mustPromoteForeground && !state.isPlaying && isForegroundActive) {
+                runCatching {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+                    isForegroundActive = false
                 }
             }
+        } else {
+            stopPlaybackNotification()
         }
         return START_NOT_STICKY
     }
@@ -231,7 +284,8 @@ class MediaPlaybackService : Service() {
             .setState(
                 if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                 positionMs,
-                if (isPlaying) playbackSpeed else 0f
+                if (isPlaying) playbackSpeed else 0f,
+                SystemClock.elapsedRealtime()
             )
             .build()
         session.setPlaybackState(playbackState)
@@ -281,10 +335,10 @@ class MediaPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val prevPendingIntent = serviceActionPendingIntent(ACTION_PREVIOUS, REQ_PREV)
-        val playPausePendingIntent = serviceActionPendingIntent(ACTION_PLAY_PAUSE, REQ_PLAY_PAUSE)
-        val nextPendingIntent = serviceActionPendingIntent(ACTION_NEXT, REQ_NEXT)
-        val stopPendingIntent = serviceActionPendingIntent(ACTION_STOP, REQ_STOP)
+        val prevPendingIntent = serviceActionPendingIntent(ACTION_PREVIOUS, REQ_PREV, useForegroundService = true)
+        val playPausePendingIntent = serviceActionPendingIntent(ACTION_PLAY_PAUSE, REQ_PLAY_PAUSE, useForegroundService = true)
+        val nextPendingIntent = serviceActionPendingIntent(ACTION_NEXT, REQ_NEXT, useForegroundService = true)
+        val stopPendingIntent = serviceActionPendingIntent(ACTION_STOP, REQ_STOP, useForegroundService = false)
 
         val prevAction = Notification.Action.Builder(
             Icon.createWithResource(this, android.R.drawable.ic_media_previous),
@@ -341,16 +395,20 @@ class MediaPlaybackService : Service() {
             .build()
     }
 
-    private fun serviceActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+    private fun serviceActionPendingIntent(
+        action: String,
+        requestCode: Int,
+        useForegroundService: Boolean
+    ): PendingIntent {
         val intent = Intent(this, MediaPlaybackService::class.java).apply {
             this.action = action
         }
-        return PendingIntent.getService(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (useForegroundService && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, requestCode, intent, flags)
+        } else {
+            PendingIntent.getService(this, requestCode, intent, flags)
+        }
     }
 
     private fun getFallbackArtBitmap(): Bitmap? {
@@ -397,6 +455,10 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(becomingNoisyReceiver) }
+            noisyReceiverRegistered = false
+        }
         serviceScope.cancel()
         mediaSession?.isActive = false
         mediaSession?.release()
